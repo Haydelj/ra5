@@ -7,39 +7,10 @@ uniform vec3 cmy;
 uniform float exp;
 uniform float contrast;
 uniform float saturation;
+uniform float dmax;
+uniform int use_gc;
 
 out vec4 FragColor;
-
-const float log_grey = -1.71479842809f;
-
-vec3 to_log(vec3 lin)
-{
-	return log(lin) - log_grey;
-}
-
-vec3 to_lin(vec3 log)
-{
-	return exp(log + log_grey);
-}
-
-vec3 filmic_saturator(vec3 log_in)
-{
-	const float dmax = 8.0f;
-	vec3 log_out = -log_in;
-	log_out += log_grey + 0.7f;
-	log_out += dmax / 2.0f;
-	log_out /= dmax / 2.0f;
-	log_out = tanh(log_out);
-	log_out *= dmax / 2.0f;
-	log_out -= dmax / 2.0f;
-	log_out -= log_grey;
-	return log_out;
-}
-
-vec3 vp_tonemap(vec3 neg_color, float gamma)
-{
-	return to_lin(filmic_saturator(to_log(neg_color) * 6.0f * gamma));
-}
 
 const mat3 rec709_to_xyz = mat3(
 	vec3(0.412453f, 0.212671f, 0.019334f),
@@ -68,14 +39,38 @@ const mat3 xyz_to_rec2020 = mat3(
 const mat3 rec2020_to_rec709 = xyz_to_rec709 * rec2020_to_xyz;
 const mat3 rec709_to_rec2020 = xyz_to_rec2020 * rec709_to_xyz;
 
+const float log_grey = -1.71479842809f;
+
+vec3 to_log(vec3 lin)
+{
+	return log(lin) - log_grey;
+}
+
+vec3 to_lin(vec3 log)
+{
+	return exp(log + log_grey);
+}
+
+vec3 filmic_saturator(vec3 log_in)
+{
+	float grey = atanh(2.0f * log_grey / dmax + 1.0f);
+	vec3 log_out = -tanh(log_in * 1.2f - grey) * 0.5f - 0.5f;
+	return log_out * dmax - log_grey;
+}
+
+vec3 inverting_tonemap(vec3 neg_color, float gamma)
+{
+	return to_lin(filmic_saturator(to_log(neg_color) * gamma));
+}
+
 void main()
 {
     vec2 uv = gl_FragCoord.xy / res;
     vec3 color = texture(negative, uv).rgb * cmy * exp;
+    color = inverting_tonemap(color, contrast);
     color = mix(vec3(dot(color, vec3(0.2627, 0.6780, 0.0593))), color, saturation);
-    color = vp_tonemap(color, contrast);
-    color = rec2020_to_rec709 * color;
-    color = clamp(color, 0.0f, 1.0f);
+	color = rec2020_to_rec709 * color;
+	color = clamp(color, 0.0, 1.0);
     color = pow(color, vec3(1.0f / 2.2f));
     FragColor = vec4(color, 1.0);
 }

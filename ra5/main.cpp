@@ -86,6 +86,8 @@ int main()
     float temp_slider = 0.0f;
     float tint_slider = 0.0f;
     float saturation_slider = 0.0f;
+    float dmax_slider = 12.0f;
+    bool use_gc = false;
 
     std::vector<glm::vec3> negative;
     std::vector<glm::vec3> positive;
@@ -101,7 +103,7 @@ int main()
         paths.push_back(entry.path().string());
 
     bool monochrome = false;
-    uint32_t image_index = 0;
+    int32_t image_index = 0;
     while(!glfwWindowShouldClose(window))
     {
         std::string filepath = paths[image_index];
@@ -169,14 +171,8 @@ int main()
             ImGui::NewFrame();
 
             // ---- Your UI goes here ----
+            int32_t temp = image_index;
             ImGui::Begin("Image Controls");
-            ImGui::SliderFloat("Exposure", &exposure_slider, -3.0f, 3.0f);
-            ImGui::SliderFloat("Contrast", &contrast_slider, -1.0, 1.0f);
-            ImGui::Separator();
-            ImGui::SliderFloat("Temp", &temp_slider, -1.0, 1.0f);
-            ImGui::SliderFloat("Tint", &tint_slider, -1.0f, 1.0f);
-            ImGui::SliderFloat("Saturation", &saturation_slider, -1.0f, 1.0f);
-            ImGui::Separator();
             if(ImGui::Button("Save"))
             {
                 copy(positive.data(), positive_texture);
@@ -194,24 +190,35 @@ int main()
 
             }
             ImGui::SameLine();
-            if(ImGui::Button("Prev") && image_index > 0)
+            ImGui::Text("%s", filename.c_str());
+            ImGui::InputInt("Image", &image_index);
+
+            ImGui::Separator();
+            ImGui::SliderFloat("Exposure", &exposure_slider, -3.0f, 3.0f);
+            ImGui::SliderFloat("Contrast", &contrast_slider, -1.0, 1.0f);
+
+            if(!monochrome)
             {
-                image_index--;
-                break;
+                ImGui::Separator();
+                ImGui::SliderFloat("Temp", &temp_slider, -1.0, 1.0f);
+                ImGui::SliderFloat("Tint", &tint_slider, -1.0f, 1.0f);
+                ImGui::SliderFloat("Saturation", &saturation_slider, -1.0f, 1.0f);
             }
-            ImGui::SameLine();
-            if(ImGui::Button("Next") && image_index < (paths.size() - 2))
-            {
-                image_index++;
-                break;
-            }
+
+            ImGui::Separator();
+            ImGui::SliderFloat("DMAX", &dmax_slider, 8.0, 16.0f);
+
             ImGui::End();
+
+            image_index = min(max(image_index, 0), paths.size() - 1);
+            if(temp != image_index)
+                break;
 
             float exposure = powf(2.0, -exposure_slider);
             float contrast = powf(2.0, contrast_slider);
             float saturation = saturation_slider + 1.0f;
-            glm::vec3 cmy = glm::vec3(0.5f, powf(2.0, tint_slider - 0.3), powf(2.0, temp_slider + 0.3));
-            cmy /= (cmy.r + cmy.g + cmy.b) / 3.0f;
+            glm::vec3 cmy = glm::vec3(0.5f, powf(2.0, tint_slider * 0.5f - 0.3), powf(2.0, temp_slider * 0.5f + 0.3));
+            cmy /= glm::dot(cmy, glm::vec3(0.2627, 0.6780, 0.0593));
             if(monochrome)
             {
                 contrast *= 0.5f;
@@ -232,6 +239,8 @@ int main()
             set_uniform(image_proccesor, "exp", exposure);
             set_uniform(image_proccesor, "contrast", contrast);
             set_uniform(image_proccesor, "saturation", saturation);
+            set_uniform(image_proccesor, "dmax", dmax_slider * 0.693f);
+            set_uniform(image_proccesor, "use_gc", (int32_t)use_gc);
             glBindTexture(GL_TEXTURE_2D, negative_texture.texture);
             draw(tri);
 
