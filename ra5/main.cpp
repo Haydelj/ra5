@@ -49,7 +49,7 @@ int main()
     if(!glfwInit()) return 1;
 
     // GL 3.3 + GLSL 330
-    const char* glsl_version = "#version 330";
+    const char* glsl_version = "#version 330 core";
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -92,8 +92,8 @@ int main()
     std::vector<glm::vec3> negative;
     std::vector<glm::vec3> positive;
 
-    ShaderProgram image_proccesor("./shaders/trivial.vs", "./shaders/proccess.fs");
-    ShaderProgram display("./shaders/trivial.vs", "./shaders/display.fs");
+    ShaderProgram image_proccesor("./shaders/proccess.vs", "./shaders/proccess.fs");
+    ShaderProgram display("./shaders/display.vs", "./shaders/display.fs");
     ScreenFillingTri tri;
 
     std::string path = "./input";
@@ -149,6 +149,8 @@ int main()
         else
         {
             monochrome = true;
+            negative.resize(images[0].width * images[0].height);
+            positive.resize(images[0].width * images[0].height, glm::vec3(0.0f));
             for(uint32_t i = 0; i < images[0].width * images[0].height; ++i)
             {
                 uint16_t* data = ((uint16_t*)images[0].data.data()) + i;
@@ -187,7 +189,7 @@ int main()
                     png_data[i * 3 + 2] = (uint16_t)(color.b * 0xff + 0.5f);
                 }
                 lodepng::encode(("output/" + filename + ".png").c_str(), (uint8_t*)png_data.data(), positive_texture.width, positive_texture.height, LCT_RGB, 8);
-
+                image_index++;
             }
             ImGui::SameLine();
             ImGui::Text("%s", filename.c_str());
@@ -209,10 +211,6 @@ int main()
             ImGui::SliderFloat("DMAX", &dmax_slider, 8.0, 16.0f);
 
             ImGui::End();
-
-            image_index = min(max(image_index, 0), paths.size() - 1);
-            if(temp != image_index)
-                break;
 
             float exposure = powf(2.0, -exposure_slider);
             float contrast = powf(2.0, contrast_slider);
@@ -236,7 +234,7 @@ int main()
             glViewport(0, 0, negative_texture.width, negative_texture.height);
             set_uniform(image_proccesor, "res", glm::vec2(negative_texture.width, negative_texture.height));
             set_uniform(image_proccesor, "cmy", cmy);
-            set_uniform(image_proccesor, "exp", exposure);
+            set_uniform(image_proccesor, "exposure", exposure);
             set_uniform(image_proccesor, "contrast", contrast);
             set_uniform(image_proccesor, "saturation", saturation);
             set_uniform(image_proccesor, "dmax", dmax_slider * 0.693f);
@@ -256,6 +254,10 @@ int main()
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
             glfwSwapBuffers(window);
+
+            image_index = min(max(image_index, 0), paths.size() - 1);
+            if(temp != image_index)
+                break;
         }
     }
 

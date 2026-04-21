@@ -4,11 +4,10 @@ uniform vec2 res;
 uniform sampler2D negative;
 
 uniform vec3 cmy;
-uniform float exp;
+uniform float exposure;
 uniform float contrast;
 uniform float saturation;
 uniform float dmax;
-uniform int use_gc;
 
 out vec4 FragColor;
 
@@ -66,7 +65,7 @@ vec3 inverting_tonemap(vec3 neg_color, float gamma)
 void main()
 {
     vec2 uv = gl_FragCoord.xy / res;
-    vec3 color = texture(negative, uv).rgb * cmy * exp;
+    vec3 color = texture(negative, uv).rgb * cmy * exposure;
     color = inverting_tonemap(color, contrast);
     color = mix(vec3(dot(color, vec3(0.2627, 0.6780, 0.0593))), color, saturation);
 	color = rec2020_to_rec709 * color;
