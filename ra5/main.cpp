@@ -88,7 +88,9 @@ int main()
     float tint_slider = 0.0f;
     float saturation_slider = 0.0f;
     float dmax_slider = 12.0f;
-    bool invert = false;
+    float rgamma_slider = 0.0f;
+    float bgamma_slider = 0.0f;
+    bool invert = true;
 
     std::vector<glm::vec3> negative;
     std::vector<glm::vec3> positive;
@@ -152,16 +154,6 @@ int main()
         else
         {
             monochrome = false;
-
-            glm::mat3 cm, cc, fm;
-            for(int i = 0; i < 3; ++i)
-                for(int j = 0; j < 3; ++j)
-                {
-                    fm[j][i] = raw.imgdata.color.cam_xyz[i][j];
-                    cm[j][i] = raw.imgdata.color.cmatrix[i][j];
-                    cc[j][i] = raw.imgdata.color.ccm[i][j];
-                }
-
             for (uint32_t i = 0; i < (uint32_t)(width * height); ++i) {
                 glm::vec3 rgb(data[i * channels + 0], data[i * channels + 1], data[i * channels + 2]); // R, G, B (ignore img[i][3] = G2)
                 negative[i] = xyz_to_rec2020 * (rgb / glm::vec3(65535.0f));
@@ -223,21 +215,36 @@ int main()
 
             ImGui::Separator();
             ImGui::SliderFloat("DMAX", &dmax_slider, 8.0, 16.0f);
+            ImGui::SliderFloat("RGamma", &rgamma_slider, -1.0, 1.0);
+            ImGui::SliderFloat("BGamma", &bgamma_slider, -1.0, 1.0);
 
             ImGui::End();
 
             float exposure = powf(2.0, exposure_slider);
-            if(invert) exposure = 1.0f / exposure;
             float contrast = powf(2.0, contrast_slider);
             float saturation = saturation_slider + 1.0f;
             //glm::vec3 cmy = glm::vec3(0.5f, powf(2.0, tint_slider * 0.5f - 0.3), powf(2.0, temp_slider * 0.5f + 0.3));
-            glm::vec3 cmy = glm::vec3(1.0f, powf(2.0, tint_slider * 0.5f), powf(2.0, temp_slider * 0.5f));
+            glm::vec3 cmy = glm::vec3(1.0f, powf(2.0, tint_slider * -0.5f), powf(2.0, temp_slider * -0.5f));
+            //if(invert)
+            {
+                exposure = 1.0f / exposure;
+                cmy = 1.0f / cmy;
+            }
+
+            
             cmy /= glm::dot(cmy, glm::vec3(0.2627, 0.6780, 0.0593));
             if(monochrome)
             {
-                contrast *= 0.5f;
                 cmy = glm::vec3(1.0f);
             }
+            if(invert)
+            {
+                contrast /= 0.60f;
+                //contrast /= 0.50f;
+                if(monochrome) contrast /= 0.65f;
+            }
+
+            glm::vec3 gamma_comp = glm::vec3(powf(2.0f, rgamma_slider), 1.0, powf(2.0f, bgamma_slider));
 
             // Render
             ImGui::Render();
@@ -252,6 +259,7 @@ int main()
             set_uniform(image_proccesor, "cmy", cmy);
             set_uniform(image_proccesor, "exposure", exposure);
             set_uniform(image_proccesor, "contrast", contrast);
+            set_uniform(image_proccesor, "gamma_comp", gamma_comp);
             set_uniform(image_proccesor, "saturation", saturation);
             set_uniform(image_proccesor, "dmax", dmax_slider * 0.693f);
             set_uniform(image_proccesor, "invert", (int32_t)invert);

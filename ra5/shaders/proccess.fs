@@ -9,6 +9,7 @@ uniform float contrast;
 uniform float saturation;
 uniform float dmax;
 uniform int invert;
+uniform vec3 gamma_comp;
 
 out vec4 FragColor;
 
@@ -32,14 +33,14 @@ const mat3 rec2020_to_xyz = mat3(
 
 const mat3 xyz_to_rec2020 = mat3(
 	vec3( 1.71666343, -0.66667384, 0.01764248),
-	vec3(-0.35567332,  1.61645574, 0.01576830),
+	vec3(-0.35567332,  1.61645574,-0.04973099),
 	vec3(-0.25336809,  0.01576830, 0.94224328)
 );
 
 const mat3 rec2020_to_rec709 = xyz_to_rec709 * rec2020_to_xyz;
 const mat3 rec709_to_rec2020 = xyz_to_rec2020 * rec709_to_xyz;
 
-const float log_grey = -1.71479842809f;
+const float log_grey = -1.71479842809;
 
 vec3 to_log(vec3 lin)
 {
@@ -53,24 +54,52 @@ vec3 to_lin(vec3 log)
 
 vec3 filmic_saturator(vec3 log_in)
 {
-	float grey = atanh(2.0f * log_grey / dmax + 1.0f);
-	vec3 log_out = tanh(log_in * 1.2f - grey) * (invert == 1 ? -0.5 : 0.5) - 0.5;
-	return log_out * dmax - log_grey;
+	float grey = atanh(2.0 * log_grey / dmax + 1.0);
+	vec3 log_out = (invert == 1) ? -log_in : log_in;
+	log_out = log_out * 0.72 + grey;
+	log_out = tanh(log_out) * 0.5 - 0.5;
+	log_out = log_out * dmax - log_grey;
+	return log_out;
 }
 
-vec3 tonemap(vec3 neg_color, float gamma)
+vec3 tonemap(vec3 neg_color)
 {
-	return to_lin(filmic_saturator(to_log(neg_color) * gamma));
+	return to_lin(filmic_saturator(to_log(neg_color) * contrast));
+}
+
+uint rng_state;
+
+void seed(uint seed)
+{
+	rng_state = seed;
+    rng_state ^= (rng_state << 13);
+    rng_state ^= (rng_state >> 17);
+    rng_state ^= (rng_state << 5);
+}
+
+uint randi()
+{
+    rng_state = 1664525u * rng_state + 1013904223u;
+    return rng_state;
+}
+
+float randf() 
+{
+    return uintBitsToFloat((randi() & 0x007FFFFFu) | 0x3F800000u) - 1.0;
 }
 
 void main()
 {
+	seed(uint(gl_FragCoord.y) * 314159u + uint(gl_FragCoord.x));
+
     vec2 uv = gl_FragCoord.xy / res;
-    vec3 color = texture(negative, uv).rgb * cmy * exposure;
-    color = tonemap(color, contrast);
+    vec3 color = texture(negative, uv).rgb;
+	color = to_lin(to_log(color) * gamma_comp);
+	color *= cmy * exposure;
+    color = tonemap(color);
     color = mix(vec3(dot(color, vec3(0.2627, 0.6780, 0.0593))), color, saturation);
 	color = rec2020_to_rec709 * color;
 	color = clamp(color, 0.0, 1.0);
-    color = pow(color, vec3(1.0f / 2.2f));
+    color = pow(color, vec3(1.0 / 2.2));
     FragColor = vec4(color, 1.0);
 }
