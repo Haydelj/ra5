@@ -4,6 +4,7 @@
 #define TINY_DNG_LOADER_IMPLEMENTATION
 #include "tiny_dng_loader.h"
 #include "lodepng.h"
+#include "libraw/libraw.h"
 
 namespace fs = std::filesystem;
 
@@ -110,56 +111,88 @@ int main()
         std::string filename = filepath.substr(filepath.find_last_of("/\\") + 1);
         filename = filename.substr(0, filename.find_last_of("."));
 
-        std::string warn, err;
-        std::vector<tinydng::DNGImage> images;
-        std::vector<tinydng::FieldInfo> custom_field_lists;
-        bool ret = tinydng::LoadDNG(filepath.c_str(), custom_field_lists, &images, &warn, &err);
-        if(!ret)
-        {
-            printf("%s\n", err.c_str());
+        LibRaw raw;
+
+        //LibRaw configuration
+        raw.imgdata.params.output_bps = 16;
+        raw.imgdata.params.no_auto_bright = 1;
+        raw.imgdata.params.use_camera_wb    = 0;
+        raw.imgdata.params.use_auto_wb      = 0;
+        raw.imgdata.params.user_mul[0]   = 1.0f;
+        raw.imgdata.params.user_mul[1]   = 1.0f;
+        raw.imgdata.params.user_mul[2]   = 1.0f;
+        raw.imgdata.params.user_mul[3]   = 1.0f;        
+        raw.imgdata.params.output_color     = 0; //Raw
+        raw.imgdata.params.gamm[0]          = 1.0f;
+        raw.imgdata.params.gamm[1]          = 1.0f;
+
+        if (raw.open_file(filepath.c_str()) != LIBRAW_SUCCESS) {
+            printf("Failed to open %s\n", filepath.c_str());
             continue;
         }
+        if (raw.unpack() != LIBRAW_SUCCESS) {
+            printf("Failed to unpack %s\n", filepath.c_str());
+            continue;
+        }
+        raw.raw2image();
+        ushort (*img)[4] = raw.imgdata.image;
 
-        if(images[0].samples_per_pixel == 3)
+        int width  = raw.imgdata.sizes.iwidth;
+        int height = raw.imgdata.sizes.iheight;
+
+        negative.resize(width * height);
+        positive.resize(width * height, glm::vec3(0.0f));
+
+
+        //Monochrome
+        if (raw.imgdata.idata.colors == 1) 
+        {
+            monochrome = true;
+
+            raw.dcraw_process();
+            int errcode;
+            libraw_processed_image_t* image = raw.dcraw_make_mem_image(&errcode);
+
+            uint16_t* data = (uint16_t*)image->data;
+            for (uint32_t i = 0; i < (uint32_t)(width * height); ++i) {
+                negative[i] = glm::vec3(data[i]) / glm::vec3(65535.0f) * 2.0f;
+            }
+
+            LibRaw::dcraw_clear_mem(image);
+        }
+        else
         {
             monochrome = false;
+
             glm::mat3 cc;
-            for(uint32_t i = 0; i < 3; ++i)
-                for(uint32_t j = 0; j < 3; ++j)
-                {
-                    cc[j][i] = images[1].color_matrix1[i][j];
-                }
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    cc[j][i] = raw.imgdata.color.cam_xyz[i][j];
 
             glm::mat3 forward_matrix = glm::inverse(cc);
-            glm::mat3 inv = glm::inverse(forward_matrix);
+            glm::mat3 inv   = glm::inverse(forward_matrix);
             glm::vec3 scale = inv * d65_xyz;
             forward_matrix[0] *= scale.x;
             forward_matrix[1] *= scale.y;
             forward_matrix[2] *= scale.z;
 
-            negative.resize(images[0].width * images[0].height);
-            positive.resize(images[0].width * images[0].height, glm::vec3(0.0f));
-            for(uint32_t i = 0; i < images[0].width * images[0].height; ++i)
-            {
-                uint16_t* data = ((uint16_t*)images[0].data.data()) + i * 3;
-                negative[i] = glm::vec3(data[0], data[1], data[2]) / glm::vec3(65535.0f) * 2.0f;
-                negative[i] = xyz_to_rec2020 * forward_matrix * negative[i];
+            raw.dcraw_process();
+            //int errcode;
+            //libraw_processed_image_t* image = raw.dcraw_make_mem_image(&errcode);
+
+            
+
+            for (uint32_t i = 0; i < (uint32_t)(width * height); ++i) {
+                glm::vec3 rgb(img[i][0], img[i][1], img[i][2]); // R, G, B (ignore img[i][3] = G2)
+                negative[i] = xyz_to_rec2020 * forward_matrix * (rgb / glm::vec3(65535.0f) * 2.0f);
             }
-        }
-        else
-        {
-            monochrome = true;
-            negative.resize(images[0].width * images[0].height);
-            positive.resize(images[0].width * images[0].height, glm::vec3(0.0f));
-            for(uint32_t i = 0; i < images[0].width * images[0].height; ++i)
-            {
-                uint16_t* data = ((uint16_t*)images[0].data.data()) + i;
-                negative[i] = glm::vec3(data[0]) / glm::vec3(65535.0f) * 2.0f;
-            }
+
         }
 
-        Texture negative_texture(images[0].width, images[0].height, negative.data());
-        Texture positive_texture(images[0].width, images[0].height, positive.data());
+        raw.recycle();
+
+        Texture negative_texture(width, height, negative.data());
+        Texture positive_texture(width, height, positive.data());
         FrameBuffer framebuffer;
         attach(framebuffer, positive_texture);
 
@@ -255,7 +288,7 @@ int main()
 
             glfwSwapBuffers(window);
 
-            image_index = min(max(image_index, 0), paths.size() - 1);
+            image_index = fmin(fmax(image_index, 0), paths.size() - 1);
             if(temp != image_index)
                 break;
         }

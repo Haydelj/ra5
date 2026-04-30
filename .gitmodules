@@ -1,0 +1,6 @@
+[submodule "include/LibRaw-cmake"]
+	path = include/LibRaw-cmake
+	url = https://github.com/LibRaw/LibRaw-cmake.git
+[submodule "include/LibRaw"]
+	path = include/LibRaw
+	url = https://github.com/LibRaw/LibRaw.git
