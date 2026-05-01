@@ -3,18 +3,17 @@
 uniform vec2 res;
 uniform sampler2D negative;
 
+uniform int use_film_emu;
+uniform mat3 rec2020_to_film;
+uniform mat3 film_to_rec2020;
+uniform float film_exposure;
+
 uniform vec3 cmy;
 uniform float exposure;
 uniform float contrast;
 uniform float saturation;
 uniform vec3 gamma_comp;
 uniform float dmax;
-
-uniform int use_film_emu;
-uniform int film_mode;
-
-uniform mat3 rec2020_to_film;
-uniform mat3 film_to_rec2020;
 
 out vec4 FragColor;
 
@@ -72,7 +71,7 @@ vec3 film_curve(vec3 log_in)
 	const float dmax2 = 5.0;
 	float grey = atanh(2.0 * log_grey / dmax2 + 1.0);
 	vec3 log_out = -log_in;
-	log_out = log_out * 0.2 + grey;
+	log_out = log_out * 0.25 + grey;
 	log_out = tanh(log_out) * 0.5 - 0.5;
 	log_out = log_out * dmax2 - log_grey;
 	return log_out;
@@ -113,17 +112,17 @@ void main()
     vec2 uv = gl_FragCoord.xy / res;
     vec3 color = texture(negative, uv).rgb;
 
+	//film emulation
 	if(use_film_emu == 1) 
 	{
-		//film emulation
-		color *= exposure;
+		color *= film_exposure;
 		color = to_lin(film_curve(to_log(color)));
 		//color *= exp(0.5 * (vec3(randf(), randf(), randf()) - 0.5));
 	}
 	
-	//gamma comp/white balance
+	//gamma comp and white balance
 	color = to_lin(to_log(color) * gamma_comp);
-	if(use_film_emu == 0) color /= exposure;
+	color /= exposure;
 	color *= cmy;
 
 	//paper emulation

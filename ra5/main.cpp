@@ -84,6 +84,7 @@ int main()
 
     // --- App state ---
     float exposure_slider = 0.0f;
+    float film_exposure_slider = 0.0f;
     float contrast_slider = 0.0f;
     float temp_slider = 0.0f;
     float tint_slider = 0.0f;
@@ -118,11 +119,11 @@ int main()
         raw.imgdata.params.output_bps = 16;
         raw.imgdata.params.use_camera_wb = 0;
         raw.imgdata.params.use_auto_wb = 0;
-        raw.imgdata.params.gamm[0] = 1.0;
-        raw.imgdata.params.gamm[1] = 0.0;
         raw.imgdata.params.user_qual = 11;
         raw.imgdata.params.no_auto_bright = 1;
         raw.imgdata.params.output_color = 5; //xyz
+        raw.imgdata.params.gamm[0] = 1.0;
+        raw.imgdata.params.gamm[1] = 0.0;
 
         float* d = raw.imgdata.color.pre_mul;  // daylight-balanced muls
         raw.imgdata.params.user_mul[0] = d[0];
@@ -157,7 +158,7 @@ int main()
         {
             monochrome = true;
             for (uint32_t i = 0; i < (uint32_t)(width * height); ++i) {
-                negative[i] = glm::vec3(data[i]) / glm::vec3(65535.0f);
+                negative[i] = glm::vec3(data[i]) / glm::vec3(65535.0f) * 2.0f;
             }
         }
         else
@@ -165,7 +166,7 @@ int main()
             monochrome = false;
             for (uint32_t i = 0; i < (uint32_t)(width * height); ++i) {
                 glm::vec3 rgb(data[i * channels + 0], data[i * channels + 1], data[i * channels + 2]); // R, G, B (ignore img[i][3] = G2)
-                negative[i] = xyz_to_rec2020 * (rgb / glm::vec3(65535.0f));
+                negative[i] = xyz_to_rec2020 * (rgb / glm::vec3(65535.0f)) * 2.0f;
             }
         }
 
@@ -212,10 +213,11 @@ int main()
             if(film_emu)
             {
                 ImGui::SeparatorText("Film Settings");
+                ImGui::SliderFloat("Film Exposure", &film_exposure_slider, -3.0f, 3.0f);
             }
 
             ImGui::SeparatorText("Paper Settings");
-            ImGui::SliderFloat("Exposure", &exposure_slider, -3.0f, 3.0f);
+            ImGui::SliderFloat("Exposure", &exposure_slider, -2.0f, 2.0f);
             ImGui::SliderFloat("Contrast", &contrast_slider, -1.0, 1.0f);
 
             if(!monochrome)
@@ -244,6 +246,8 @@ int main()
 
 
             ImGui::End();
+
+            float film_exposure = powf(2.0, film_exposure_slider);
 
             float exposure = powf(2.0, exposure_slider);
             float contrast = powf(2.0, contrast_slider);
@@ -279,13 +283,14 @@ int main()
             glBindFramebuffer(GL_FRAMEBUFFER, framebuffer.fbo);
             glViewport(0, 0, negative_texture.width, negative_texture.height);
             set_uniform(image_proccesor, "res", glm::vec2(negative_texture.width, negative_texture.height));
+            set_uniform(image_proccesor, "use_film_emu", (int32_t)film_emu);
+            set_uniform(image_proccesor, "film_exposure", film_exposure);
             set_uniform(image_proccesor, "cmy", cmy);
             set_uniform(image_proccesor, "exposure", exposure);
             set_uniform(image_proccesor, "contrast", contrast);
             set_uniform(image_proccesor, "gamma_comp", gamma_comp);
             set_uniform(image_proccesor, "saturation", saturation);
             set_uniform(image_proccesor, "dmax", dmax_slider * 0.693f);
-            set_uniform(image_proccesor, "use_film_emu", (int32_t)film_emu);
             glBindTexture(GL_TEXTURE_2D, negative_texture.texture);
             draw(tri);
 
