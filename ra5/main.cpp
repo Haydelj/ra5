@@ -1,4 +1,4 @@
-#include "stdafx.hpp"
+﻿#include "stdafx.hpp"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define TINY_DNG_LOADER_IMPLEMENTATION
@@ -17,29 +17,30 @@ static void glfw_error_callback(int error, const char* description)
 
 const static glm::vec3 d65_xyz = glm::vec3(0.9505f, 1.0000f, 1.0890f);
 
-const static glm::mat3 rec709_to_xyz = glm::mat3(
-    glm::vec3(0.412453f, 0.212671f, 0.019334f),
-    glm::vec3(0.357580f, 0.715160f, 0.119193f),
-    glm::vec3(0.180423f, 0.072169f, 0.950227f)
-);
+const static glm::mat3 rec709_to_xyz = glm::transpose(glm::mat3(
+    0.412453f, 0.357580f, 0.180423f,  // row 0
+    0.212671f, 0.715160f, 0.072169f,  // row 1
+    0.019334f, 0.119193f, 0.950227f   // row 2
+));
 
-const static glm::mat3 xyz_to_rec709 = glm::mat3(
-    glm::vec3(3.2406f, -0.9689f, 0.0557f),
-    glm::vec3(-1.5372f, 1.8758f, -0.2040f),
-    glm::vec3(-0.4986f, 0.0415f, 1.0570f)
-);
+const static glm::mat3 xyz_to_rec709 = glm::transpose(glm::mat3(
+     3.2406f, -1.5372f, -0.4986f,
+    -0.9689f,  1.8758f,  0.0415f,
+     0.0557f, -0.2040f,  1.0570f
+));
 
-const static glm::mat3 rec2020_to_xyz = glm::mat3(
-    glm::vec3(0.63695351, 0.26269834, 0.00000000),
-    glm::vec3(0.14461919, 0.67800877, 0.02807314),
-    glm::vec3(0.16885585, 0.05929290, 1.06082723)
-);
+// Rec.2020 → XYZ (D65)
+const static glm::mat3 rec2020_to_xyz = glm::transpose(glm::mat3(
+    0.63695351f, 0.14461919f, 0.16885585f,
+    0.26269834f, 0.67800877f, 0.05929290f,
+    0.00000000f, 0.02807314f, 1.06082723f
+));
 
-const static glm::mat3 xyz_to_rec2020 = glm::mat3(
-    glm::vec3(1.71666343, -0.66667384, 0.01764248),
-    glm::vec3(-0.35567332, 1.61645574, -0.04973099),
-    glm::vec3(-0.25336809, 0.01576830, 0.94224328)
-);
+const static glm::mat3 xyz_to_rec2020 = glm::transpose(glm::mat3(
+    1.71666343f, -0.35567332f, -0.25336809f,
+   -0.66667384f,  1.61645574f,  0.01576830f,
+    0.01764248f, -0.04973099f,  0.94224328f
+));
 
 const static glm::mat3 rec2020_to_rec709 = xyz_to_rec709 * rec2020_to_xyz;
 const static glm::mat3 rec709_to_rec2020 = xyz_to_rec2020 * rec709_to_xyz;
@@ -90,7 +91,7 @@ int main()
     float dmax_slider = 12.0f;
     float rgamma_slider = 0.0f;
     float bgamma_slider = 0.0f;
-    bool invert = true;
+    bool film_emu = false;
 
     std::vector<glm::vec3> negative;
     std::vector<glm::vec3> positive;
@@ -115,11 +116,19 @@ int main()
 
         LibRaw raw;
         raw.imgdata.params.output_bps = 16;
-        raw.imgdata.params.use_camera_wb = 1;
+        raw.imgdata.params.use_camera_wb = 0;
+        raw.imgdata.params.use_auto_wb = 0;
+        raw.imgdata.params.gamm[0] = 1.0;
+        raw.imgdata.params.gamm[1] = 0.0;
+        raw.imgdata.params.user_qual = 11;
         raw.imgdata.params.no_auto_bright = 1;
-        raw.imgdata.params.gamm[0] = 1.0;   // Linear gamma (no gamma curve)
-        raw.imgdata.params.gamm[1] = 1.0;
-        raw.imgdata.params.output_color = 5; //xyz // Raw/camera colorspace
+        raw.imgdata.params.output_color = 5; //xyz
+
+        float* d = raw.imgdata.color.pre_mul;  // daylight-balanced muls
+        raw.imgdata.params.user_mul[0] = d[0];
+        raw.imgdata.params.user_mul[1] = d[1];
+        raw.imgdata.params.user_mul[2] = d[2];
+        raw.imgdata.params.user_mul[3] = d[3];
 
         if (raw.open_file(filepath.c_str()) != LIBRAW_SUCCESS) {
             printf("Failed to open %s\n", filepath.c_str());
@@ -199,10 +208,14 @@ int main()
             ImGui::SameLine();
             ImGui::Text("%s", filename.c_str());
             ImGui::InputInt("Image", &image_index);
-            ImGui::Checkbox("Invert", &invert);
+            ImGui::Checkbox("Film Emulation", &film_emu);
+            if(film_emu)
+            {
+                ImGui::SeparatorText("Film Settings");
+            }
 
-            ImGui::Separator();
-            ImGui::SliderFloat("Exposure", &exposure_slider, -5.0f, 5.0f);
+            ImGui::SeparatorText("Paper Settings");
+            ImGui::SliderFloat("Exposure", &exposure_slider, -3.0f, 3.0f);
             ImGui::SliderFloat("Contrast", &contrast_slider, -1.0, 1.0f);
 
             if(!monochrome)
@@ -214,37 +227,47 @@ int main()
             }
 
             ImGui::Separator();
-            ImGui::SliderFloat("DMAX", &dmax_slider, 8.0, 16.0f);
-            ImGui::SliderFloat("RGamma", &rgamma_slider, -1.0, 1.0);
-            ImGui::SliderFloat("BGamma", &bgamma_slider, -1.0, 1.0);
+            if(ImGui::Button("Default"))
+            {
+                rgamma_slider = 0.0f;
+                bgamma_slider = 0.0f;
+            }
+            ImGui::SameLine();
+            if(ImGui::Button("Vision3"))
+            {
+                rgamma_slider = 0.2f;
+                bgamma_slider = 0.1f;
+            }
+            ImGui::SliderFloat("Red Gamma", &rgamma_slider, -1.0, 1.0);
+            ImGui::SliderFloat("Blue Gamma", &bgamma_slider, -1.0, 1.0);
+            ImGui::SliderFloat("DMax", &dmax_slider, 8.0, 16.0f);
+
 
             ImGui::End();
 
             float exposure = powf(2.0, exposure_slider);
             float contrast = powf(2.0, contrast_slider);
             float saturation = saturation_slider + 1.0f;
-            //glm::vec3 cmy = glm::vec3(0.5f, powf(2.0, tint_slider * 0.5f - 0.3), powf(2.0, temp_slider * 0.5f + 0.3));
-            glm::vec3 cmy = glm::vec3(1.0f, powf(2.0, tint_slider * -0.5f), powf(2.0, temp_slider * -0.5f));
-            //if(invert)
+            glm::vec3 cmy = glm::vec3(1.0f, powf(2.0, tint_slider), powf(2.0, temp_slider));
+            
+            if(!film_emu)
             {
-                exposure = 1.0f / exposure;
-                cmy = 1.0f / cmy;
+                cmy *= glm::vec3(0.6f, 1.0, 1.8f);
             }
 
-            
-            cmy /= glm::dot(cmy, glm::vec3(0.2627, 0.6780, 0.0593));
             if(monochrome)
             {
                 cmy = glm::vec3(1.0f);
+                contrast /= 0.65f;
             }
-            if(invert)
+            else
             {
                 contrast /= 0.60f;
-                //contrast /= 0.50f;
-                if(monochrome) contrast /= 0.65f;
             }
 
+
             glm::vec3 gamma_comp = glm::vec3(powf(2.0f, rgamma_slider), 1.0, powf(2.0f, bgamma_slider));
+            cmy /= glm::dot(cmy, glm::vec3(0.2627, 0.6780, 0.0593));
 
             // Render
             ImGui::Render();
@@ -262,7 +285,7 @@ int main()
             set_uniform(image_proccesor, "gamma_comp", gamma_comp);
             set_uniform(image_proccesor, "saturation", saturation);
             set_uniform(image_proccesor, "dmax", dmax_slider * 0.693f);
-            set_uniform(image_proccesor, "invert", (int32_t)invert);
+            set_uniform(image_proccesor, "use_film_emu", (int32_t)film_emu);
             glBindTexture(GL_TEXTURE_2D, negative_texture.texture);
             draw(tri);
 
