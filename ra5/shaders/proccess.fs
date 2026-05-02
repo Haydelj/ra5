@@ -120,20 +120,19 @@ float randf()
 
 void main()
 {
-
     vec2 uv = gl_FragCoord.xy / res;
     vec3 color = texture(negative, uv).rgb;
 
 	//film emulation
-	if(use_film_emu == 1) 
+	if(use_film_emu == 1)
 	{
-    	//color = mix(vec3(dot(color, vec3(0.2627, 0.6780, 0.0593))), color, 0.9);
+    	color = mix(vec3(dot(color, vec3(0.2627, 0.6780, 0.0593))), color, 0.80);
 		//color /= vec3(1.35535, 0.91556, 0.39176); //simulate tungsten film
 		//color = film_mat * color;
-		color = max(vec3(1.0e-4), color);
+		//color = max(vec3(1.0e-4), color);
 
-		seed(uint(gl_FragCoord.y) * 314159u + uint(gl_FragCoord.x));
-		color *= exp(0.5 * (vec3(randf(), randf(), randf()) - 0.5));
+		//seed(uint(gl_FragCoord.y) * 314159u + uint(gl_FragCoord.x));
+		//color *= exp(0.5 * (vec3(randf(), randf(), randf()) - 0.5));
 
 		color *= film_exposure;
 		color = to_lin(film_curve(to_log(color)));

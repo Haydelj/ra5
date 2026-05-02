@@ -93,7 +93,7 @@ int main()
         raw.imgdata.params.use_camera_wb = 0;
         raw.imgdata.params.use_auto_wb = 0;
         raw.imgdata.params.user_qual = 11;
-        raw.imgdata.params.fbdd_noiserd = 1;
+        raw.imgdata.params.fbdd_noiserd = 0;
         raw.imgdata.params.no_auto_bright = 1;
         raw.imgdata.params.output_color = 5; //xyz
         raw.imgdata.params.gamm[0] = 1.0;
@@ -119,6 +119,11 @@ int main()
         int errcode;
         libraw_processed_image_t* image = raw.dcraw_make_mem_image(&errcode);
 
+        float baseline_exposure = raw.imgdata.color.dng_levels.baseline_exposure;
+        float scale = powf(2.0f, baseline_exposure);
+        if(scale < 1.0f / 16.0f) scale = 1.0;
+        scale *= 2.0; //correct grey point from 0.09 to 0.18
+
         int width  = image->width;
         int height = image->height;
         int channels = image->colors;
@@ -132,7 +137,7 @@ int main()
         {
             monochrome = true;
             for (uint32_t i = 0; i < (uint32_t)(width * height); ++i) {
-                negative[i] = glm::vec3(data[i]) / glm::vec3(65535.0f) * 2.0f;
+                negative[i] = glm::vec3(data[i]) / glm::vec3(65535.0f) * scale;
             }
         }
         else
@@ -140,7 +145,7 @@ int main()
             monochrome = false;
             for (uint32_t i = 0; i < (uint32_t)(width * height); ++i) {
                 glm::vec3 rgb(data[i * channels + 0], data[i * channels + 1], data[i * channels + 2]); // R, G, B (ignore img[i][3] = G2)
-                negative[i] = xyz_to_rec2020 * (rgb / glm::vec3(65535.0f)) * 2.0f;
+                negative[i] = glm::max(xyz_to_rec2020 * (rgb / glm::vec3(65535.0f) * scale), 1.0e-6f);
             }
         }
 
@@ -231,7 +236,7 @@ int main()
             float exposure = powf(2.0, exposure_slider);
             float contrast = powf(2.0, contrast_slider);
             float saturation = saturation_slider + 1.0f;
-            glm::vec3 cmy = glm::vec3(powf(2.0, temp_slider * -0.3f), powf(2.0, tint_slider * 0.5f), powf(2.0, temp_slider * 0.93f));
+            glm::vec3 cmy = glm::vec3(powf(2.0, temp_slider * -0.39f), powf(2.0, tint_slider * 0.5f), powf(2.0, temp_slider * 0.85f));
             
             if(!film_emu)
             {
