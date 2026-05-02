@@ -68,13 +68,27 @@ vec3 paper_curve(vec3 log_in)
 
 vec3 film_curve(vec3 log_in)
 {
-	const float dmax2 = 5.0;
-	float grey = atanh(2.0 * log_grey / dmax2 + 1.0);
-	vec3 log_out = -log_in;
-	log_out = log_out * 0.25 + grey;
-	log_out = tanh(log_out) * 0.5 - 0.5;
-	log_out = log_out * dmax2 - log_grey;
-	return log_out;
+	// const float dmax2 = 5.0;
+	// float grey = atanh(2.0 * log_grey / dmax2 + 1.0);
+	// vec3 log_out = -log_in;
+	// log_out = log_out * 0.25 + grey;
+	// log_out = tanh(log_out) * 0.5 - 0.5;
+	// log_out = log_out * dmax2 - log_grey;
+	// return log_out;
+
+	const float shld = 0.46; //shoulder size
+	const float dmin = -1.61; //dmin for film
+	const float c = dmin + shld;
+
+	vec3 log_out = log_in * 0.6; //0.6 is the gamma of CN film
+	for(int i = 0; i < 3; ++i)
+		if(log_out[i] < c)
+		{
+			float x = log_out[i] - c;
+			x = tanh(x / shld) * shld;
+			log_out[i] = x + c;
+		}
+	return -log_out;
 }
 
 vec3 tonemap(vec3 neg_color)
@@ -107,7 +121,6 @@ float randf()
 
 void main()
 {
-	//seed(uint(gl_FragCoord.y) * 314159u + uint(gl_FragCoord.x));
 
     vec2 uv = gl_FragCoord.xy / res;
     vec3 color = texture(negative, uv).rgb;
@@ -115,9 +128,11 @@ void main()
 	//film emulation
 	if(use_film_emu == 1) 
 	{
+		seed(uint(gl_FragCoord.y) * 314159u + uint(gl_FragCoord.x));
+		color *= exp(0.5 * (vec3(randf(), randf(), randf()) - 0.5));
+
 		color *= film_exposure;
 		color = to_lin(film_curve(to_log(color)));
-		//color *= exp(0.5 * (vec3(randf(), randf(), randf()) - 0.5));
 	}
 	
 	//gamma comp and white balance
