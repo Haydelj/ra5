@@ -4,6 +4,7 @@ uniform vec2 res;
 uniform sampler2D negative;
 
 uniform int use_film_emu;
+uniform int tungsten_balance;
 uniform mat3 film_mat;
 uniform float film_exposure;
 
@@ -118,6 +119,12 @@ float randf()
     return uintBitsToFloat((randi() & 0x007FFFFFu) | 0x3F800000u) - 1.0;
 }
 
+//const vec3 bw_bias = vec3(0.2627, 0.6780, 0.0593);
+const vec3 bw_bias = vec3(0.333, 0.333, 0.333);
+const vec3 d65 = vec3(1.0, 1.0, 1.0);
+const vec3 d55 = vec3(1.0533, 0.9931, 0.8423);
+const vec3 a32 = vec3(1.35535, 0.91556, 0.39176);
+
 void main()
 {
     vec2 uv = gl_FragCoord.xy / res;
@@ -126,10 +133,10 @@ void main()
 	//film emulation
 	if(use_film_emu == 1)
 	{
-    	color = mix(vec3(dot(color, vec3(0.2627, 0.6780, 0.0593))), color, 0.80);
-		//color /= vec3(1.35535, 0.91556, 0.39176); //simulate tungsten film
+    	color = mix(vec3(dot(color, bw_bias)), color, 0.80);
+		if(tungsten_balance == 1) color *= d55 / a32; //simulate tungsten film
 		//color = film_mat * color;
-		//color = max(vec3(1.0e-4), color);
+		//color = max(vec3(1.0e-6), color);
 
 		//seed(uint(gl_FragCoord.y) * 314159u + uint(gl_FragCoord.x));
 		//color *= exp(0.5 * (vec3(randf(), randf(), randf()) - 0.5));
@@ -145,7 +152,7 @@ void main()
 
 	//paper emulation
     color = tonemap(color);
-    color = mix(vec3(dot(color, vec3(0.2627, 0.6780, 0.0593))), color, saturation);
+    color = mix(vec3(dot(color, bw_bias)), color, saturation);
 
 	//convert to rec709
     color = pow(clamp(rec2020_to_rec709 * color, 0.0, 1.0), vec3(1.0 / 2.2));

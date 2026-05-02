@@ -66,6 +66,7 @@ int main()
     float rgamma_slider = 0.0f;
     float bgamma_slider = 0.0f;
     bool film_emu = false;
+    bool tungsten_balance = false;
 
     std::vector<glm::vec3> negative;
     std::vector<glm::vec3> positive;
@@ -137,7 +138,7 @@ int main()
         {
             monochrome = true;
             for (uint32_t i = 0; i < (uint32_t)(width * height); ++i) {
-                negative[i] = glm::vec3(data[i]) / glm::vec3(65535.0f) * scale;
+                negative[i] = glm::max(glm::vec3(data[i]) / glm::vec3(65535.0f) * scale, 1.0e-6f);;
             }
         }
         else
@@ -192,6 +193,7 @@ int main()
             if(film_emu)
             {
                 ImGui::SeparatorText("Film Settings");
+                ImGui::Checkbox("Tungsten Balance", &tungsten_balance);
                 ImGui::SliderFloat("Film Exposure", &film_exposure_slider, -3.0f, 3.0f);
             }
 
@@ -267,6 +269,7 @@ int main()
             glViewport(0, 0, negative_texture.width, negative_texture.height);
             set_uniform(image_proccesor, "res", glm::vec2(negative_texture.width, negative_texture.height));
             set_uniform(image_proccesor, "use_film_emu", (int32_t)film_emu);
+            set_uniform(image_proccesor, "tungsten_balance", (int32_t)tungsten_balance);
             set_uniform(image_proccesor, "film_mat", xyz_to_rec2020 * film.dye_to_xyz * film.xyz_to_sens * rec2020_to_xyz);
             set_uniform(image_proccesor, "film_exposure", film_exposure);
             set_uniform(image_proccesor, "cmy", cmy);
