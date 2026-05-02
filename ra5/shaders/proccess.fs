@@ -4,8 +4,7 @@ uniform vec2 res;
 uniform sampler2D negative;
 
 uniform int use_film_emu;
-uniform mat3 rec2020_to_film;
-uniform mat3 film_to_rec2020;
+uniform mat3 film_mat;
 uniform float film_exposure;
 
 uniform vec3 cmy;
@@ -128,6 +127,11 @@ void main()
 	//film emulation
 	if(use_film_emu == 1) 
 	{
+    	//color = mix(vec3(dot(color, vec3(0.2627, 0.6780, 0.0593))), color, 0.9);
+		//color /= vec3(1.35535, 0.91556, 0.39176); //simulate tungsten film
+		//color = film_mat * color;
+		color = max(vec3(1.0e-4), color);
+
 		seed(uint(gl_FragCoord.y) * 314159u + uint(gl_FragCoord.x));
 		color *= exp(0.5 * (vec3(randf(), randf(), randf()) - 0.5));
 

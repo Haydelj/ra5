@@ -9,44 +9,17 @@
 namespace fs = std::filesystem;
 
 #include "shader.hpp"
+#include "color.hpp"
 
 static void glfw_error_callback(int error, const char* description)
 {
     fprintf(stderr, "GLFW Error %d: %s\n", error, description);
 }
 
-const static glm::vec3 d65_xyz = glm::vec3(0.9505f, 1.0000f, 1.0890f);
-
-const static glm::mat3 rec709_to_xyz = glm::transpose(glm::mat3(
-    0.412453f, 0.357580f, 0.180423f,  // row 0
-    0.212671f, 0.715160f, 0.072169f,  // row 1
-    0.019334f, 0.119193f, 0.950227f   // row 2
-));
-
-const static glm::mat3 xyz_to_rec709 = glm::transpose(glm::mat3(
-     3.2406f, -1.5372f, -0.4986f,
-    -0.9689f,  1.8758f,  0.0415f,
-     0.0557f, -0.2040f,  1.0570f
-));
-
-// Rec.2020 → XYZ (D65)
-const static glm::mat3 rec2020_to_xyz = glm::transpose(glm::mat3(
-    0.63695351f, 0.14461919f, 0.16885585f,
-    0.26269834f, 0.67800877f, 0.05929290f,
-    0.00000000f, 0.02807314f, 1.06082723f
-));
-
-const static glm::mat3 xyz_to_rec2020 = glm::transpose(glm::mat3(
-    1.71666343f, -0.35567332f, -0.25336809f,
-   -0.66667384f,  1.61645574f,  0.01576830f,
-    0.01764248f, -0.04973099f,  0.94224328f
-));
-
-const static glm::mat3 rec2020_to_rec709 = xyz_to_rec709 * rec2020_to_xyz;
-const static glm::mat3 rec709_to_rec2020 = xyz_to_rec2020 * rec709_to_xyz;
-
 int main()
 {
+    FilmProfile film("./data/film/negative/kodak_vision3_500t/");
+
     glfwSetErrorCallback(glfw_error_callback);
     if(!glfwInit()) return 1;
 
@@ -120,6 +93,7 @@ int main()
         raw.imgdata.params.use_camera_wb = 0;
         raw.imgdata.params.use_auto_wb = 0;
         raw.imgdata.params.user_qual = 11;
+        raw.imgdata.params.fbdd_noiserd = 1;
         raw.imgdata.params.no_auto_bright = 1;
         raw.imgdata.params.output_color = 5; //xyz
         raw.imgdata.params.gamm[0] = 1.0;
@@ -217,18 +191,25 @@ int main()
             }
 
             ImGui::SeparatorText("Paper Settings");
+            if(ImGui::Button("Reset"))
+            {
+                exposure_slider = 0.0;
+                contrast_slider = 0.0;
+                temp_slider = 0.0;
+                tint_slider = 0.0;
+                saturation_slider = 0.0;
+            }
             ImGui::SliderFloat("Exposure", &exposure_slider, -2.0f, 2.0f);
             ImGui::SliderFloat("Contrast", &contrast_slider, -1.0, 1.0f);
 
             if(!monochrome)
             {
-                ImGui::Separator();
                 ImGui::SliderFloat("Temp", &temp_slider, -1.0, 1.0f);
                 ImGui::SliderFloat("Tint", &tint_slider, -1.0f, 1.0f);
                 ImGui::SliderFloat("Saturation", &saturation_slider, -1.0f, 1.0f);
             }
 
-            ImGui::Separator();
+            ImGui::SeparatorText("Advanced Settings");
             if(ImGui::Button("Default"))
             {
                 rgamma_slider = 0.0f;
@@ -244,15 +225,13 @@ int main()
             ImGui::SliderFloat("Blue Gamma", &bgamma_slider, -1.0, 1.0);
             ImGui::SliderFloat("DMax", &dmax_slider, 8.0, 16.0f);
 
-
             ImGui::End();
 
             float film_exposure = powf(2.0, film_exposure_slider);
-
             float exposure = powf(2.0, exposure_slider);
             float contrast = powf(2.0, contrast_slider);
             float saturation = saturation_slider + 1.0f;
-            glm::vec3 cmy = glm::vec3(1.0f, powf(2.0, tint_slider), powf(2.0, temp_slider));
+            glm::vec3 cmy = glm::vec3(powf(2.0, temp_slider * -0.3f), powf(2.0, tint_slider * 0.5f), powf(2.0, temp_slider * 0.93f));
             
             if(!film_emu)
             {
@@ -269,7 +248,6 @@ int main()
                 contrast /= 0.60f;
             }
 
-
             glm::vec3 gamma_comp = glm::vec3(powf(2.0f, rgamma_slider), 1.0, powf(2.0f, bgamma_slider));
             cmy /= glm::dot(cmy, glm::vec3(0.2627, 0.6780, 0.0593));
 
@@ -284,6 +262,7 @@ int main()
             glViewport(0, 0, negative_texture.width, negative_texture.height);
             set_uniform(image_proccesor, "res", glm::vec2(negative_texture.width, negative_texture.height));
             set_uniform(image_proccesor, "use_film_emu", (int32_t)film_emu);
+            set_uniform(image_proccesor, "film_mat", xyz_to_rec2020 * film.dye_to_xyz * film.xyz_to_sens * rec2020_to_xyz);
             set_uniform(image_proccesor, "film_exposure", film_exposure);
             set_uniform(image_proccesor, "cmy", cmy);
             set_uniform(image_proccesor, "exposure", exposure);

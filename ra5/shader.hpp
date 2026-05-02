@@ -77,6 +77,13 @@ void set_uniform(const ShaderProgram& program, const char* name, const glm::vec3
 	glUniform3f(location, v.x, v.y, v.z);
 }
 
+void set_uniform(const ShaderProgram& program, const char* name, const glm::mat3& v)
+{
+	int location = glGetUniformLocation(program.shader_program, name);
+	glUseProgram(program.shader_program);
+	glUniformMatrix3fv(location, 1, GL_FALSE, glm::value_ptr(v));
+}
+
 void set_uniform(const ShaderProgram& program, const char* name, const int32_t v)
 {
 	int location = glGetUniformLocation(program.shader_program, name);
