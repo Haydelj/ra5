@@ -135,20 +135,18 @@ void main()
 	{
     	color = mix(vec3(dot(color, bw_bias)), color, 0.80);
 		if(tungsten_balance == 1) color *= d55 / a32; //simulate tungsten film
-		//color = film_mat * color;
-		//color = max(vec3(1.0e-6), color);
 
-		//seed(uint(gl_FragCoord.y) * 314159u + uint(gl_FragCoord.x));
-		//color *= exp(0.5 * (vec3(randf(), randf(), randf()) - 0.5));
+		//add noise, todo: grain
+		seed(uint(gl_FragCoord.y) * 314159u + uint(gl_FragCoord.x));
+		color *= exp(0.5 * (vec3(randf(), randf(), randf()) - 0.5));
 
 		color *= film_exposure;
 		color = to_lin(film_curve(to_log(color)));
 	}
 	
-	//gamma comp and white balance
+	//gamma comp and white balance / exposure
 	color = to_lin(to_log(color) * gamma_comp);
-	color /= exposure;
-	color *= cmy;
+	color *= cmy / exposure;
 
 	//paper emulation
     color = tonemap(color);
