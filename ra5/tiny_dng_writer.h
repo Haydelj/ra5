@@ -83,6 +83,7 @@ typedef enum {
   TIFFTAG_EXTRA_CAMERA_PROFILES = 50933,
   TIFFTAG_PROFILE_NAME = 50936,
   TIFFTAG_AS_SHOT_PROFILE_NAME = 50934,
+  TIFFTAG_PROFILE_TONE_CURVE = 50940,
   TIFFTAG_DEFAULT_BLACK_RENDER = 51110,
   TIFFTAG_ACTIVE_AREA = 50829,
   TIFFTAG_FORWARD_MATRIX1 = 50964,
@@ -153,6 +154,7 @@ class DNGImage {
   bool SetTagString(unsigned short tag, const char* values);
   bool SetTagByte(unsigned short tag, unsigned char* values, unsigned int num_values);
   bool SetTagShort(unsigned short tag, unsigned short* values, unsigned int num_values);
+  bool SetTagFloat(unsigned short tag, const float* values, unsigned int num_values);
   bool SetTagRational(unsigned short tag, double* values, unsigned int num_values);
   bool SetTagSrational(unsigned short tag, double* values, unsigned int num_values);
 
@@ -1386,6 +1388,7 @@ bool DNGImage::SetTagString(unsigned short tag, const char* values)
 {
     unsigned int num_values;
     for(num_values = 0; values[num_values] != 0; ++num_values);
+    num_values += 1; //ASCII fields count their terminator
 
     bool ret = WriteTIFFTag(static_cast<unsigned short>(tag), TIFF_ASCII, num_values,
         reinterpret_cast<const unsigned char*>(values), &ifd_tags_, &data_os_);
@@ -1404,6 +1407,14 @@ bool DNGImage::SetTagByte(unsigned short tag, unsigned char* values, unsigned in
 bool DNGImage::SetTagShort(unsigned short tag, unsigned short* values, unsigned int num_values)
 {
     bool ret = WriteTIFFTag(static_cast<unsigned short>(tag), TIFF_SHORT, num_values,
+        reinterpret_cast<const unsigned char*>(values), &ifd_tags_, &data_os_);
+
+    return ret;
+}
+
+bool DNGImage::SetTagFloat(unsigned short tag, const float* values, unsigned int num_values)
+{
+    bool ret = WriteTIFFTag(static_cast<unsigned short>(tag), TIFF_FLOAT, num_values,
         reinterpret_cast<const unsigned char*>(values), &ifd_tags_, &data_os_);
 
     return ret;

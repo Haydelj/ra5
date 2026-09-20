@@ -369,3 +369,6 @@ FodyWeavers.xsd
 *.dng
 *.png
 CLAUDE.md
+
+# Developed images
+ra5/output/
