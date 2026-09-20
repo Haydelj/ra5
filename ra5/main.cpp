@@ -1,8 +1,5 @@
 ﻿#include "stdafx.hpp"
 
-#define STB_IMAGE_IMPLEMENTATION
-#define TINY_DNG_LOADER_IMPLEMENTATION
-#include "tiny_dng_loader.h"
 #include "lodepng.h"
 #include "libraw/libraw.h"
 
@@ -18,8 +15,6 @@ static void glfw_error_callback(int error, const char* description)
 
 int main()
 {
-    FilmProfile film("./data/film/negative/kodak_vision3_500t/");
-
     glfwSetErrorCallback(glfw_error_callback);
     if(!glfwInit()) return 1;
 
@@ -52,8 +47,6 @@ int main()
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
-
-    glm::vec4 clear_color = glm::vec4(0.5f, 0.1f, 0.1f, 1.0f);
 
     // --- App state ---
     float exposure_slider = 0.0f;
@@ -270,7 +263,6 @@ int main()
             set_uniform(image_proccesor, "res", glm::vec2(negative_texture.width, negative_texture.height));
             set_uniform(image_proccesor, "use_film_emu", (int32_t)film_emu);
             set_uniform(image_proccesor, "tungsten_balance", (int32_t)tungsten_balance);
-            set_uniform(image_proccesor, "film_mat", xyz_to_rec2020 * film.dye_to_xyz * film.xyz_to_sens * rec2020_to_xyz);
             set_uniform(image_proccesor, "film_exposure", film_exposure);
             set_uniform(image_proccesor, "cmy", cmy);
             set_uniform(image_proccesor, "exposure", exposure);
