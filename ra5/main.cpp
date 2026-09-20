@@ -241,7 +241,7 @@ int main()
             if(monochrome)
             {
                 cmy = glm::vec3(1.0f);
-                contrast /= 0.65f;
+                contrast /= 1.0f;
             }
             else
             {

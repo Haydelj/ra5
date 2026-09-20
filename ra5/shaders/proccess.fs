@@ -84,6 +84,27 @@ vec3 tonemap(vec3 neg_color)
 	return to_lin(pos_color);
 }
 
+uint rng_state;
+
+void seed(uint seed)
+{
+	rng_state = seed;
+    rng_state ^= (rng_state << 13);
+    rng_state ^= (rng_state >> 17);
+    rng_state ^= (rng_state << 5);
+}
+
+uint randi()
+{
+    rng_state = 1664525u * rng_state + 1013904223u;
+    return rng_state;
+}
+
+float randf() 
+{
+    return uintBitsToFloat((randi() & 0x007FFFFFu) | 0x3F800000u) - 1.0;
+}
+
 //const vec3 bw_bias = vec3(0.2627, 0.6780, 0.0593);
 const vec3 bw_bias = vec3(0.333, 0.333, 0.333);
 const vec3 d55 = vec3(1.0533, 0.9931, 0.8423);
@@ -99,14 +120,18 @@ void main()
 	{
     	color = mix(vec3(dot(color, bw_bias)), color, 0.80);
 		if(tungsten_balance == 1) color *= d55 / a32; //simulate tungsten film
+
+		//add noise, todo: grain
+		seed(uint(gl_FragCoord.y) * 314159u + uint(gl_FragCoord.x));
+		color *= exp(0.5 * (vec3(randf(), randf(), randf()) - 0.5));
+
 		color *= film_exposure;
 		color = to_lin(film_curve(to_log(color)));
 	}
 	
-	//gamma comp and white balance
+	//gamma comp and white balance / exposure
 	color = to_lin(to_log(color) * gamma_comp);
-	color /= exposure;
-	color *= cmy;
+	color *= cmy / exposure;
 
 	//paper emulation
     color = tonemap(color);
