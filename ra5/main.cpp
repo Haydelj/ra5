@@ -13,11 +13,14 @@ namespace fs = std::filesystem;
 //Mid grey in log space, matches the shaders.
 static const float log_grey = -1.71479842809f;
 
+//paper density is log10, the curve works in natural log
+static const float log10_to_ln = 2.30258509f;
+
 //The paper curve from proccess.fs, kept in sync by hand.
 static float paper_curve(float log_in, float dmax)
 {
 	float grey = atanhf(2.0f * log_grey / dmax + 1.0f);
-	float log_out = log_in * 0.72f + grey;
+	float log_out = log_in * 0.655f + grey;
 	log_out = tanhf(log_out) * 0.5f - 0.5f;
 	return log_out * dmax - log_grey;
 }
@@ -46,6 +49,15 @@ static std::vector<float> paper_tone_curve(float dmax)
 		curve.push_back(glm::clamp(y, 0.0f, 1.0f));
 	}
 	return curve;
+}
+
+//The name carries D-max, so profiles at different settings stay distinct in Lightroom
+//instead of collapsing onto one another.
+static std::string paper_profile_name(float dmax)
+{
+	char buffer[32];
+	snprintf(buffer, sizeof(buffer), "RA5 (D-max %.1f)", dmax);
+	return buffer;
 }
 
 //One tag in the profile's IFD, with its value already in file order.
@@ -107,9 +119,9 @@ static void dcp_add_srationals(std::vector<DcpEntry>& entries, uint16_t tag, con
 //Writes a DNG camera profile holding the paper curve, so Lightroom can apply the paper
 //rendering to the linear DNGs instead of its own default. A DCP is a TIFF with magic
 //0x4352 and no image data, bound to our files through UniqueCameraModel.
-static bool write_paper_dcp(const std::string& path, const std::string& name, float dmax)
+static bool write_paper_dcp(const std::string& path, float dmax)
 {
-	std::vector<float> curve = paper_tone_curve(dmax);
+	std::vector<float> curve = paper_tone_curve(dmax * log10_to_ln);
 	std::vector<DcpEntry> entries;
 
 	//glm is column major, the tag wants row major
@@ -123,7 +135,7 @@ static bool write_paper_dcp(const std::string& path, const std::string& name, fl
 	dcp_add_string(entries, 50708, "RA5"); //UniqueCameraModel
 	dcp_add_srationals(entries, 50721, color_matrix, 9); //ColorMatrix1
 	dcp_add_short(entries, 50778, 21); //CalibrationIlluminant1, D65
-	dcp_add_string(entries, 50936, name); //ProfileName
+	dcp_add_string(entries, 50936, paper_profile_name(dmax)); //ProfileName
 	dcp_add_floats(entries, 50940, curve); //ProfileToneCurve
 	dcp_add_long(entries, 50941, 0); //ProfileEmbedPolicy, allow copying
 
@@ -264,9 +276,11 @@ static bool write_linear_dng(const std::string& path, const std::vector<glm::vec
 
 	//embedded so the look travels with the file, a standalone dcp has to be installed
 	//on every machine and will not sync between them
-	std::vector<float> curve = paper_tone_curve(dmax);
-	ok = image.SetTagString(tinydngwriter::TIFFTAG_PROFILE_NAME, "RA5") && ok;
-	ok = image.SetTagString(tinydngwriter::TIFFTAG_AS_SHOT_PROFILE_NAME, "RA5") && ok;
+	//the two names bind to each other, they have to stay identical
+	std::vector<float> curve = paper_tone_curve(dmax * log10_to_ln);
+	std::string name = paper_profile_name(dmax);
+	ok = image.SetTagString(tinydngwriter::TIFFTAG_PROFILE_NAME, name.c_str()) && ok;
+	ok = image.SetTagString(tinydngwriter::TIFFTAG_AS_SHOT_PROFILE_NAME, name.c_str()) && ok;
 	ok = image.SetTagFloat(tinydngwriter::TIFFTAG_PROFILE_TONE_CURVE,
 		curve.data(), (unsigned int)curve.size()) && ok;
 
@@ -337,7 +351,7 @@ int main()
     float temp_slider = 0.0f;
     float tint_slider = 0.0f;
     float saturation_slider = 0.0f;
-    float dmax_slider = 12.0f;
+    float dmax = 3.0f;
     bool advance_after_export = true;
     float film_gamma_slider = 0.6f;
     float rgamma_slider = 0.0f;
@@ -430,8 +444,6 @@ int main()
             }
         }
 
-        film_gamma_slider = monochrome ? 1.0f : 0.6f;
-
         LibRaw::dcraw_clear_mem(image);
         raw.recycle();
 
@@ -468,13 +480,20 @@ int main()
             ImGui::SeparatorText("Corrections");
             if(ImGui::Button("Default"))
             {
-                film_gamma_slider = monochrome ? 1.0f : 0.6f;
+                film_gamma_slider = 0.6f;
                 rgamma_slider = 0.0f;
                 bgamma_slider = 0.0f;
             }
             ImGui::SameLine();
-            if(ImGui::Button("Vision3"))
+            if(ImGui::Button("Vision3 C41"))
             {
+                film_gamma_slider = 0.6f;
+                rgamma_slider = 0.2f;
+                bgamma_slider = 0.1f;
+            }
+            if(ImGui::Button("Vision3 ECN"))
+            {
+                film_gamma_slider = 0.5f;
                 rgamma_slider = 0.2f;
                 bgamma_slider = 0.1f;
             }
@@ -500,11 +519,14 @@ int main()
             if(ImGui::Button("Reset##paper"))
             {
                 contrast_slider = 0.0;
-                dmax_slider = 12.0f;
+                dmax = 3.0f;
                 saturation_slider = 0.0;
             }
             ImGui::SliderFloat("Contrast", &contrast_slider, -1.0, 1.0f);
-            ImGui::SliderFloat("DMax", &dmax_slider, 8.0, 16.0f);
+            ImGui::SliderFloat("D-max", &dmax, 1.7f, 4.3f, "%.1f");
+            //the format only rounds what is drawn, the value has to be snapped too or
+            //two profiles that print the same name can carry different curves
+            dmax = roundf(dmax * 10.0f) * 0.1f;
             if(!monochrome)
             {
                 ImGui::SliderFloat("Saturation", &saturation_slider, -1.0f, 1.0f);
@@ -567,7 +589,7 @@ int main()
             set_uniform(image_proccesor, "res", glm::vec2(positive_texture.width, positive_texture.height));
             set_uniform(image_proccesor, "saturation", saturation);
             set_uniform(image_proccesor, "contrast", contrast);
-            set_uniform(image_proccesor, "dmax", dmax_slider * 0.693f);
+            set_uniform(image_proccesor, "dmax", dmax * log10_to_ln);
             glBindTexture(GL_TEXTURE_2D, positive_texture.texture);
             draw(tri);
 
@@ -585,7 +607,7 @@ int main()
             if(export_profile)
             {
                 //contrast stays a develop control, the profile is just the paper curve
-                write_paper_dcp("output/RA5.dcp", "RA5", dmax_slider * 0.693f);
+                write_paper_dcp("output/" + paper_profile_name(dmax) + ".dcp", dmax);
             }
 
             if(export_png)
@@ -609,7 +631,7 @@ int main()
                 //scene linear, the paper curve lives in the profile instead
                 copy(positive.data(), positive_texture);
                 write_linear_dng("output/" + filename + ".dng", positive,
-                    positive_texture.width, positive_texture.height, dmax_slider * 0.693f);
+                    positive_texture.width, positive_texture.height, dmax);
             }
 
             if(advance_after_export && (export_png || export_dng))

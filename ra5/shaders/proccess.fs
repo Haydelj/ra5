@@ -39,7 +39,8 @@ vec3 paper_curve(vec3 log_in)
 {
 	float grey = atanh(2.0 * log_grey / dmax + 1.0);
 	vec3 log_out = log_in;
-	log_out = log_out * 0.72 + grey;
+	//0.655 puts the mid grey slope at 1.55, the system gamma of a real print
+	log_out = log_out * 0.655 + grey;
 	log_out = tanh(log_out) * 0.5 - 0.5;
 	log_out = log_out * dmax - log_grey;
 	return log_out;
