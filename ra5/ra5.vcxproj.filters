@@ -89,5 +89,8 @@
     <ClInclude Include="color.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="dng.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

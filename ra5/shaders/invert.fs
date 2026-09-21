@@ -64,8 +64,7 @@ float randf()
     return uintBitsToFloat((randi() & 0x007FFFFFu) | 0x3F800000u) - 1.0;
 }
 
-//const vec3 bw_bias = vec3(0.2627, 0.6780, 0.0593);
-const vec3 bw_bias = vec3(0.333, 0.333, 0.333);
+const vec3 bw_bias = vec3(0.2627, 0.6780, 0.0593); //rec.2020 luma
 const vec3 d55 = vec3(1.0533, 0.9931, 0.8423);
 const vec3 a32 = vec3(1.35535, 0.91556, 0.39176);
 
@@ -77,6 +76,8 @@ void main()
 	//film emulation
 	if(use_film_emu == 1)
 	{
+    	//film's layer sensitivities overlap far more than a digital CFA does, so the
+    	//emulation gives up some colour separation before the curve
     	color = mix(vec3(dot(color, bw_bias)), color, 0.80);
 		if(tungsten_balance == 1) color *= d55 / a32; //simulate tungsten film
 
@@ -91,6 +92,10 @@ void main()
 	//gamma comp and white balance / exposure
 	color = to_lin(to_log(color) * gamma_comp);
 	color *= cmy / exposure;
+
+	//the inversion: negate the density and divide out the stock's gamma, which leaves a
+	//linear scene referred positive. the paper curve downstream supplies the contrast,
+	//so it has this gamma factored out and must not put it back
 	color = to_lin(-to_log(color) / film_gamma);
     FragColor = vec4(color, 1.0);
 }

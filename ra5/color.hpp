@@ -1,4 +1,5 @@
-﻿#include "stdafx.hpp"
+﻿#pragma once
+#include "stdafx.hpp"
 
 // Rec.2020 → XYZ (D65)
 const static glm::mat3 xyz_to_rec2020 = glm::transpose(glm::mat3(

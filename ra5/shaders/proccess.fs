@@ -35,6 +35,8 @@ vec3 to_lin(vec3 log)
 	return exp(log + log_grey);
 }
 
+//A tanh standing in for the paper's D log E curve, anchored so mid grey in lands on mid
+//grey out and the toe bottoms out at dmax. Kept in sync with paper_curve in main.cpp.
 vec3 paper_curve(vec3 log_in)
 {
 	float grey = atanh(2.0 * log_grey / dmax + 1.0);
@@ -53,19 +55,17 @@ vec3 tonemap(vec3 neg_color)
 	return to_lin(pos_color);
 }
 
-//const vec3 bw_bias = vec3(0.2627, 0.6780, 0.0593);
-const vec3 bw_bias = vec3(0.333, 0.333, 0.333);
+const vec3 bw_bias = vec3(0.2627, 0.6780, 0.0593); //rec.2020 luma
 
 void main()
 {
     vec2 uv = gl_FragCoord.xy / res;
     vec3 color = texture(possitve, uv).rgb;
 
-	//paper emulation
     color = tonemap(color);
     color = mix(vec3(dot(color, bw_bias)), color, saturation);
 
-	//convert to rec709
+	//to rec709, 2.2 standing in for the sRGB transfer
     color = pow(clamp(rec2020_to_rec709 * color, 0.0, 1.0), vec3(1.0 / 2.2));
     FragColor = vec4(color, 1.0);
 }
