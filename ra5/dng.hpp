@@ -202,11 +202,8 @@ static bool write_paper_dcp(const std::string& path, float dmax)
 	std::vector<float> curve = paper_tone_curve(dmax * log10_to_ln);
 	std::vector<DcpEntry> entries;
 
-	//glm is column major, the tag wants row major
 	double color_matrix[9];
-	for(uint32_t r = 0; r < 3; ++r)
-		for(uint32_t c = 0; c < 3; ++c)
-			color_matrix[r * 3 + c] = xyz_to_rec2020[c][r];
+	profile_color_matrix(color_matrix);
 
 	//CameraCalibrationSignature is omitted here and in the DNG, a profile only binds
 	//to a file when the two signatures match
@@ -329,11 +326,8 @@ static bool write_linear_dng(const std::string& path, const std::vector<glm::vec
 	const double white_level[3] = {65535.0, 65535.0, 65535.0};
 	image.SetWhiteLevelRational(3, white_level);
 
-	//glm is column major, the tag wants row major
 	double color_matrix[9];
-	for(uint32_t r = 0; r < 3; ++r)
-		for(uint32_t c = 0; c < 3; ++c)
-			color_matrix[r * 3 + c] = xyz_to_rec2020[c][r];
+	profile_color_matrix(color_matrix);
 
 	bool ok = image.SetColorMatrix1(3, color_matrix);
 	image.SetCalibrationIlluminant1(21); //D65
