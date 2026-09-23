@@ -269,6 +269,200 @@ static bool write_paper_dcp(const std::string& path, float dmax)
 	return file.good();
 }
 
+//Bit writer for the entropy coded segment, MSB first. Any 0xff byte is followed by a
+//stuffed 0x00 so the reader does not take it for a marker.
+static void ljpeg_put_bits(std::vector<uint8_t>& out, uint32_t& buffer, int& count, uint32_t bits, int size)
+{
+	buffer = (buffer << size) | (bits & ((1u << size) - 1u));
+	count += size;
+	while(count >= 8)
+	{
+		uint8_t byte = (uint8_t)(buffer >> (count - 8));
+		out.push_back(byte);
+		if(byte == 0xff) out.push_back(0x00);
+		count -= 8;
+	}
+}
+
+static void ljpeg_put_u16(std::vector<uint8_t>& out, uint32_t value)
+{
+	out.push_back((uint8_t)(value >> 8));
+	out.push_back((uint8_t)(value & 0xff));
+}
+
+//Encodes interleaved 16-bit samples as one lossless JPEG (SOF3) frame, the compression DNG
+//readers expect for integer data. The lj92 encoder in tiny_dng_writer.h is not used: it
+//does not wrap differences at 16 bits, writes extra bits for ssss 16 where the spec writes
+//none, and does not limit codes to 16 bits, so full range data comes out corrupt.
+//Returns empty when the image does not fit the 16-bit frame header.
+static std::vector<uint8_t> ljpeg_encode(const uint16_t* samples, uint32_t width, uint32_t height,
+	uint32_t components)
+{
+	std::vector<uint8_t> out;
+	if(width == 0 || height == 0 || width > 65535 || height > 65535 || components > 255)
+		return out;
+
+	const int32_t step = (int32_t)components;
+	const int32_t stride = (int32_t)(width * components);
+
+	//predictor 6, each sample predicted from its own channel in the interleaved row. The
+	//spec falls back to left on the first row and to above in the first column.
+	auto difference = [&](uint32_t y, uint32_t x) -> int32_t
+	{
+		const uint16_t* p = samples + (size_t)y * (size_t)stride + x;
+		int32_t predicted;
+		if(y == 0 && x < components) predicted = 32768;
+		else if(y == 0) predicted = p[-step];
+		else if(x < components) predicted = p[-stride];
+		else predicted = p[-stride] + ((p[-step] - p[-stride - step]) >> 1);
+
+		//differences are modulo 2^16, folded to [-32768, 32767] so a plain add decodes
+		//them whenever the unwrapped difference would have fit
+		int32_t d = ((int32_t)*p - predicted) & 0xffff;
+		return d >= 32768 ? d - 65536 : d;
+	};
+	auto magnitude_bits = [](int32_t d) -> int
+	{
+		int ssss = 0;
+		for(uint32_t a = (uint32_t)(d < 0 ? -d : d); a; a >>= 1) ++ssss;
+		return ssss;
+	};
+
+	//symbol 17 is the reserved one of Annex K.2, it takes the all ones code so no real
+	//code is all ones
+	uint64_t freq[18] = {};
+	freq[17] = 1;
+	for(uint32_t y = 0; y < height; ++y)
+		for(uint32_t x = 0; x < (uint32_t)stride; ++x)
+			++freq[magnitude_bits(difference(y, x))];
+
+	//Huffman code sizes, Annex K.2
+	int code_size[18] = {};
+	int others[18];
+	for(int i = 0; i < 18; ++i) others[i] = -1;
+	while(true)
+	{
+		//least frequent, ties to the larger symbol so the reserved one ends up longest
+		int v1 = -1, v2 = -1;
+		for(int i = 0; i < 18; ++i)
+			if(freq[i] && (v1 < 0 || freq[i] <= freq[v1])) v1 = i;
+		for(int i = 0; i < 18; ++i)
+			if(freq[i] && i != v1 && (v2 < 0 || freq[i] <= freq[v2])) v2 = i;
+		if(v2 < 0) break;
+
+		freq[v1] += freq[v2];
+		freq[v2] = 0;
+		while(true)
+		{
+			++code_size[v1];
+			if(others[v1] < 0) break;
+			v1 = others[v1];
+		}
+		others[v1] = v2;
+		while(true)
+		{
+			++code_size[v2];
+			if(others[v2] < 0) break;
+			v2 = others[v2];
+		}
+	}
+
+	//JPEG caps codes at 16 bits, Annex K.3
+	int bits[33] = {};
+	for(int i = 0; i < 18; ++i)
+		if(code_size[i]) ++bits[code_size[i]];
+	for(int i = 32; i > 16; --i)
+	{
+		while(bits[i] > 0)
+		{
+			int j = i - 2;
+			while(bits[j] == 0) --j;
+			bits[i] -= 2;
+			bits[i - 1] += 1;
+			bits[j + 1] += 2;
+			bits[j] -= 1;
+		}
+	}
+	int longest = 16;
+	while(bits[longest] == 0) --longest;
+	bits[longest] -= 1; //the reserved symbol's code
+
+	std::vector<uint8_t> huffval;
+	for(int size = 1; size <= 32; ++size)
+		for(int i = 0; i < 17; ++i)
+			if(code_size[i] == size) huffval.push_back((uint8_t)i);
+
+	//canonical codes, Annex C
+	uint32_t code_of[17] = {};
+	int size_of[17] = {};
+	uint32_t code = 0;
+	size_t k = 0;
+	for(int size = 1; size <= 16; ++size)
+	{
+		for(int n = 0; n < bits[size]; ++n, ++k)
+		{
+			code_of[huffval[k]] = code++;
+			size_of[huffval[k]] = size;
+		}
+		code <<= 1;
+	}
+
+	out.reserve((size_t)stride * height);
+
+	ljpeg_put_u16(out, 0xffd8); //SOI
+
+	ljpeg_put_u16(out, 0xffc3); //SOF3, lossless Huffman
+	ljpeg_put_u16(out, 8 + 3 * components);
+	out.push_back(16);
+	ljpeg_put_u16(out, height);
+	ljpeg_put_u16(out, width);
+	out.push_back((uint8_t)components);
+	for(uint32_t c = 0; c < components; ++c)
+	{
+		out.push_back((uint8_t)c);
+		out.push_back(0x11); //no subsampling
+		out.push_back(0); //no quantisation in lossless
+	}
+
+	ljpeg_put_u16(out, 0xffc4); //DHT, one DC table shared by every component
+	ljpeg_put_u16(out, 2 + 1 + 16 + (uint32_t)huffval.size());
+	out.push_back(0x00);
+	for(int size = 1; size <= 16; ++size) out.push_back((uint8_t)bits[size]);
+	out.insert(out.end(), huffval.begin(), huffval.end());
+
+	ljpeg_put_u16(out, 0xffda); //SOS
+	ljpeg_put_u16(out, 6 + 2 * components);
+	out.push_back((uint8_t)components);
+	for(uint32_t c = 0; c < components; ++c)
+	{
+		out.push_back((uint8_t)c);
+		out.push_back(0x00);
+	}
+	out.push_back(6); //predictor
+	out.push_back(0);
+	out.push_back(0); //no point transform
+
+	uint32_t buffer = 0;
+	int count = 0;
+	for(uint32_t y = 0; y < height; ++y)
+	{
+		for(uint32_t x = 0; x < (uint32_t)stride; ++x)
+		{
+			int32_t d = difference(y, x);
+			int ssss = magnitude_bits(d);
+			ljpeg_put_bits(out, buffer, count, code_of[ssss], size_of[ssss]);
+
+			//negatives go as d - 1 in ssss bits, and 16 carries no bits, it can only be -32768
+			if(ssss > 0 && ssss < 16)
+				ljpeg_put_bits(out, buffer, count, (uint32_t)(d < 0 ? d - 1 : d), ssss);
+		}
+	}
+	if(count > 0) ljpeg_put_bits(out, buffer, count, 0xff, 8 - count); //pad with ones
+
+	ljpeg_put_u16(out, 0xffd9); //EOI
+	return out;
+}
+
 //Writes the scene-linear positive as a 16-bit linear DNG. BaselineExposure is fixed, not
 //fitted to the image: the shoulder lr_shoulder_inv undoes moves with it, so it has to be
 //the one the table was measured at. Three stops, plus the stop the scale carries for the
@@ -311,7 +505,7 @@ static bool write_linear_dng(const std::string& path, const std::vector<glm::vec
 	image.SetResolutionUnit(tinydngwriter::RESUNIT_NONE);
 	image.SetPhotometric(tinydngwriter::PHOTOMETRIC_LINEARRAW);
 	image.SetPlanarConfig(tinydngwriter::PLANARCONFIG_CONTIG);
-	image.SetCompression(tinydngwriter::COMPRESSION_NONE);
+	image.SetCompression(tinydngwriter::COMPRESSION_NEW_JPEG); //lossless, samples are unchanged
 	image.SetSamplesPerPixel(3);
 
 	const unsigned short bits_per_sample[3] = {16, 16, 16};
@@ -351,7 +545,14 @@ static bool write_linear_dng(const std::string& path, const std::vector<glm::vec
 	ok = image.SetTagFloat(tinydngwriter::TIFFTAG_PROFILE_TONE_CURVE,
 		curve.data(), (unsigned int)curve.size()) && ok;
 
-	image.SetImageData((const unsigned char*)samples.data(), samples.size() * sizeof(uint16_t));
+	//one strip, one JPEG frame
+	std::vector<uint8_t> encoded = ljpeg_encode(samples.data(), width, height, 3);
+	if(encoded.empty())
+	{
+		std::cout << "ERROR::DNG::COMPRESS_FAILED\n" << width << "x" << height << std::endl;
+		return false;
+	}
+	image.SetImageData(encoded.data(), encoded.size());
 
 	if(!ok)
 	{
