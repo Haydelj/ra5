@@ -17,8 +17,12 @@ static const float log10_to_ln = 2.30258509f;
 //The paper curve from proccess.fs, kept in sync by hand.
 static float paper_curve(float log_in, float dmax)
 {
-	float grey = atanhf(2.0f * log_grey / dmax + 1.0f);
-	float log_out = log_in * 0.655f + grey;
+	float grey_t = 2.0f * log_grey / dmax + 1.0f;
+	float grey = atanhf(grey_t);
+	//mid grey slope held at 2.0 whatever the D-max, see proccess.fs
+	const float paper_slope = 2.0f;
+	float scale = paper_slope / (0.5f * dmax * (1.0f - grey_t * grey_t));
+	float log_out = log_in * scale + grey;
 	log_out = tanhf(log_out) * 0.5f - 0.5f;
 	return log_out * dmax - log_grey;
 }
@@ -145,7 +149,7 @@ struct PaperStock
 
 //The paper's log E is the negative's density turned around, so scene log E reaches it
 //scaled by the negative's gamma. 0.6 is a typical C-41 green layer, which puts the stocks'
-//mid slopes at 1.5 to 2.1 against the 1.55 of paper_curve at D-max 2.4.
+//mid slopes at 1.5 to 2.1 against the 2.0 of paper_curve.
 static const float negative_gamma = 0.6f;
 
 //Reads <dir>/density_curve_g.csv, one "log E, density" pair per line. D-min is taken off

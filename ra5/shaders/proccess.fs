@@ -39,10 +39,14 @@ vec3 to_lin(vec3 log)
 //grey out and the toe bottoms out at dmax. Kept in sync with paper_curve in main.cpp.
 vec3 paper_curve(vec3 log_in)
 {
-	float grey = atanh(2.0 * log_grey / dmax + 1.0);
+	float grey_t = 2.0 * log_grey / dmax + 1.0;
+	float grey = atanh(grey_t);
+	//the mid grey slope is 0.5 * dmax * scale * (1 - grey_t^2), solved for scale so D-max
+	//moves the black and shoulder but not the contrast. 2.0 sits just under Endura Premier
+	const float paper_slope = 2.0;
+	float scale = paper_slope / (0.5 * dmax * (1.0 - grey_t * grey_t));
 	vec3 log_out = log_in;
-	//0.655 puts the mid grey slope at 1.55, the system gamma of a real print
-	log_out = log_out * 0.655 + grey;
+	log_out = log_out * scale + grey;
 	log_out = tanh(log_out) * 0.5 - 0.5;
 	log_out = log_out * dmax - log_grey;
 	return log_out;

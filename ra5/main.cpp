@@ -52,7 +52,7 @@ int main()
     float temp_slider = 0.0f;
     float tint_slider = 0.0f;
     float saturation_slider = 0.0f;
-    float dmax = 3.0f;
+    float dmax = 2.4f;
     bool advance_after_export = true;
     float film_gamma_slider = 0.6f;
     float rgamma_slider = 0.0f;
@@ -221,11 +221,11 @@ int main()
             if(ImGui::Button("Reset##paper"))
             {
                 contrast_slider = 0.0;
-                dmax = 3.0f;
+                dmax = 2.4f;
                 saturation_slider = 0.0;
             }
             ImGui::SliderFloat("Contrast", &contrast_slider, -1.0, 1.0f);
-            ImGui::SliderFloat("D-max", &dmax, 1.7f, 4.3f, "%.1f");
+            ImGui::SliderFloat("D-max", &dmax, 1.6f, 4.0f, "%.1f");
             //the format only rounds what is drawn, the value has to be snapped too or
             //two profiles that print the same name can carry different curves
             dmax = roundf(dmax * 10.0f) * 0.1f;
