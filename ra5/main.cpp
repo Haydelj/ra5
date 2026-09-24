@@ -314,6 +314,7 @@ int main()
             {
                 //contrast stays a develop control, the profile is just the paper curve
                 write_paper_dcp("output/" + paper_profile_name(dmax) + ".dcp", dmax);
+                write_stock_dcps("data/paper", "output");
             }
 
             if(export_png)

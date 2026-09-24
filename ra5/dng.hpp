@@ -101,15 +101,17 @@ static float lr_shoulder_inv(float u)
 	return expf(log_x0 + ((float)lo + t) * step);
 }
 
-//Samples the paper curve as a ProfileToneCurve, a flat list of (x, y) pairs.
+//Samples a paper curve as a ProfileToneCurve, a flat list of (x, y) pairs. curve maps log
+//in to log out in the paper_curve convention.
 //The curve sees Lightroom's render, not our linear value, so each sample is carried back
 //through the shoulder first. Mid grey sits at 0.09 there against our 0.18, hence the
 //doubling on the way out of the inverse.
-static std::vector<float> paper_tone_curve(float dmax)
+template<typename Curve>
+static std::vector<float> sample_tone_curve(Curve curve)
 {
 	const uint32_t point_count = 256;
-	std::vector<float> curve;
-	curve.reserve(point_count * 2);
+	std::vector<float> samples;
+	samples.reserve(point_count * 2);
 	for(uint32_t i = 0; i < point_count; ++i)
 	{
 		//squared spacing, even spacing leaves the reader's spline to invent the toe
@@ -117,16 +119,103 @@ static std::vector<float> paper_tone_curve(float dmax)
 		float x = t * t;
 
 		//paper black, the curve asymptotes to this and never reaches 0
-		float y = expf(-dmax);
-		if(x > 0.0f)
-		{
-			float log_in = logf(lr_shoulder_inv(x) * 2.0f) - log_grey;
-			y = expf(paper_curve(log_in, dmax) + log_grey);
-		}
-		curve.push_back(x);
-		curve.push_back(glm::clamp(y, 0.0f, 1.0f));
+		float log_in = -1e3f;
+		if(x > 0.0f) log_in = logf(lr_shoulder_inv(x) * 2.0f) - log_grey;
+		float y = expf(curve(log_in) + log_grey);
+		samples.push_back(x);
+		samples.push_back(glm::clamp(y, 0.0f, 1.0f));
 	}
-	return curve;
+	return samples;
+}
+
+static std::vector<float> paper_tone_curve(float dmax)
+{
+	return sample_tone_curve([dmax](float log_in) { return paper_curve(log_in, dmax); });
+}
+
+//A paper's measured characteristic curve, the green layer only, so it carries tone and
+//not colour.
+struct PaperStock
+{
+	std::string name;
+	std::vector<float> log_e; //log10 paper exposure, ascending
+	std::vector<float> density; //above paper base
+	float log_e_grey; //the exposure that prints mid grey
+};
+
+//The paper's log E is the negative's density turned around, so scene log E reaches it
+//scaled by the negative's gamma. 0.6 is a typical C-41 green layer, which puts the stocks'
+//mid slopes at 1.5 to 2.1 against the 1.55 of paper_curve at D-max 2.4.
+static const float negative_gamma = 0.6f;
+
+//Reads <dir>/density_curve_g.csv, one "log E, density" pair per line. D-min is taken off
+//so paper white renders as white, the way the eye adapts to a print.
+static bool load_paper_stock(const std::filesystem::path& dir, PaperStock& stock)
+{
+	std::ifstream file(dir / "density_curve_g.csv");
+	if(!file) return false;
+
+	stock.log_e.clear();
+	stock.density.clear();
+	float x, y;
+	char comma;
+	while(file >> x >> comma >> y)
+	{
+		//datasheet traces wobble in the toe, a tone curve has to be monotonic
+		if(!stock.density.empty()) y = std::max(y, stock.density.back());
+		stock.log_e.push_back(x);
+		stock.density.push_back(y);
+	}
+	if(stock.log_e.size() < 2) return false;
+
+	float dmin = stock.density.front();
+	for(float& d : stock.density) d -= dmin;
+
+	//mid grey reflectance, 0.18, as a density
+	const float grey_density = -log10f(0.18f);
+	if(stock.density.back() < grey_density) return false;
+	stock.log_e_grey = stock.log_e.back();
+	for(size_t i = 1; i < stock.density.size(); ++i)
+	{
+		if(stock.density[i] >= grey_density)
+		{
+			float t = (grey_density - stock.density[i - 1]) / (stock.density[i] - stock.density[i - 1]);
+			stock.log_e_grey = stock.log_e[i - 1] + t * (stock.log_e[i] - stock.log_e[i - 1]);
+			break;
+		}
+	}
+
+	//kodak_portra_endura -> RA5 Kodak Portra Endura
+	stock.name = "RA5";
+	std::string folder = dir.filename().string();
+	bool word_start = true;
+	for(char c : folder)
+	{
+		if(c == '_') { word_start = true; continue; }
+		if(word_start) { stock.name += ' '; c = (char)toupper((unsigned char)c); }
+		stock.name += c;
+		word_start = false;
+	}
+	return true;
+}
+
+//The stock as a paper curve: log in and out both natural log about mid grey. A brighter
+//scene is a thinner negative and so less paper exposure, hence the sign flip. Past the
+//datasheet's ends the curve holds at D-max and paper white.
+static float stock_curve(const PaperStock& stock, float log_in)
+{
+	float x = stock.log_e_grey - negative_gamma * log_in / log10_to_ln;
+	float d;
+	if(x <= stock.log_e.front()) d = stock.density.front();
+	else if(x >= stock.log_e.back()) d = stock.density.back();
+	else
+	{
+		size_t hi = std::upper_bound(stock.log_e.begin(), stock.log_e.end(), x) - stock.log_e.begin();
+		size_t lo = hi - 1;
+		float t = (x - stock.log_e[lo]) / (stock.log_e[hi] - stock.log_e[lo]);
+		d = stock.density[lo] + t * (stock.density[hi] - stock.density[lo]);
+	}
+	return -d * log10_to_ln - log_grey;
 }
 
 //The name carries D-max, so profiles at different settings stay distinct in Lightroom
@@ -194,12 +283,11 @@ static void dcp_add_srationals(std::vector<DcpEntry>& entries, uint16_t tag, con
 	entries.push_back(e);
 }
 
-//Writes a DNG camera profile holding the paper curve, so Lightroom can apply the paper
+//Writes a DNG camera profile holding a tone curve, so Lightroom can apply the paper
 //rendering to the linear DNGs instead of its own default. A DCP is a TIFF with magic
 //0x4352 and no image data, bound to our files through UniqueCameraModel.
-static bool write_paper_dcp(const std::string& path, float dmax)
+static bool write_dcp(const std::string& path, const std::string& name, const std::vector<float>& curve)
 {
-	std::vector<float> curve = paper_tone_curve(dmax * log10_to_ln);
 	std::vector<DcpEntry> entries;
 
 	double color_matrix[9];
@@ -210,7 +298,7 @@ static bool write_paper_dcp(const std::string& path, float dmax)
 	dcp_add_string(entries, 50708, "RA5"); //UniqueCameraModel
 	dcp_add_srationals(entries, 50721, color_matrix, 9); //ColorMatrix1
 	dcp_add_short(entries, 50778, 21); //CalibrationIlluminant1, D65
-	dcp_add_string(entries, 50936, paper_profile_name(dmax)); //ProfileName
+	dcp_add_string(entries, 50936, name); //ProfileName
 	dcp_add_floats(entries, 50940, curve); //ProfileToneCurve
 	dcp_add_long(entries, 50941, 0); //ProfileEmbedPolicy, allow copying
 
@@ -267,6 +355,33 @@ static bool write_paper_dcp(const std::string& path, float dmax)
 	file.write((const char*)ifd.data(), ifd.size());
 	file.write((const char*)data.data(), data.size());
 	return file.good();
+}
+
+//The profile for the analytic paper curve, the one the app previews.
+static bool write_paper_dcp(const std::string& path, float dmax)
+{
+	return write_dcp(path, paper_profile_name(dmax), paper_tone_curve(dmax * log10_to_ln));
+}
+
+//One profile per stock in data_dir that has a green density curve. They bind to every
+//RA5 DNG like the D-max profile, so a print stock is picked in Lightroom, not here.
+static void write_stock_dcps(const std::string& data_dir, const std::string& out_dir)
+{
+	std::error_code error;
+	for(const auto& entry : std::filesystem::directory_iterator(data_dir, error))
+	{
+		if(!entry.is_directory() || !std::filesystem::exists(entry.path() / "density_curve_g.csv")) continue;
+
+		PaperStock stock;
+		if(!load_paper_stock(entry.path(), stock))
+		{
+			std::cout << "ERROR::DCP::STOCK_LOAD_FAILED\n" << entry.path().string() << std::endl;
+			continue;
+		}
+		std::vector<float> curve = sample_tone_curve([&stock](float log_in) { return stock_curve(stock, log_in); });
+		write_dcp(out_dir + "/" + stock.name + ".dcp", stock.name, curve);
+	}
+	if(error) std::cout << "ERROR::DCP::STOCK_DIR\n" << data_dir << std::endl;
 }
 
 //Bit writer for the entropy coded segment, MSB first. Any 0xff byte is followed by a
