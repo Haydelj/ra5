@@ -1,0 +1,1 @@
+Kodak professional panalure select rc paper g-27 2005 (panchromatic silver, for printing colour negatives). Digitised from the PDF's vector paths. density_curve: white light, 3000 K, reflection density. The datasheet's r/g/b filtered curves are on a relative exposure axis (no filter speeds) and have no spectral sensitivity, so they are not included.

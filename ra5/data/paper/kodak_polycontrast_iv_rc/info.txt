@@ -1,0 +1,1 @@
+Kodak professional polycontrast iv rc paper g-4037 2005 (variable contrast, silver). Digitised from the PDF's vector paths. density_curve_*: E surface, tray processed, Dektol 1:2 60 s 20 C, white light and Polymax filters #1, #3, #5+ (log lux-s, reflection density). log_sensitivity_*: 2 s exposure, the log sensitivity needed for D 0.30, 0.70, 1.60.
