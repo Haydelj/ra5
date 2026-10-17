@@ -68,13 +68,12 @@ const int32_t lut_size = 65; //a quarter stop and a bit per node
 const float lut_lo = -10.0f;
 const float lut_hi = 10.0f;
 
-//The negative, which invert.fs undoes and the lookup redoes, so both read these (the shader
-//through uniforms). Its contrast, undone so the positive comes out at gamma 1, and the green
-//density above D-min of a normally exposed 18% grey (H = 10/S lux s off the datasheet
-//curves): 0.60 to 0.67 over Portra 160/400/800, Ektar, Gold and Ultramax. The inversion
-//pivots there, so a grey card lands on 0.18 whatever the gamma.
+//The negative's contrast, which invert() undoes so the positive comes out at gamma 1 and the
+//lookup redoes, so both read it (the shader through a uniform). Grey is the roll's own (see
+//measure_grey), so no density is assumed for it. B&W is taken as the same: standard
+//development aims at about 0.6 for both, and the print reads the negative's own density
+//whatever it is, so only the positive's scale (the DNG, the sliders' stops) depends on it.
 const float film_gamma = 0.6f;
-const float grey_density = 0.63f;
 
 //The enlarger's lamp, tungsten, CIE illuminant A as Planck at 2856 K. Only its shape
 //matters, the densities below are ratios against the bare lamp.
@@ -85,27 +84,40 @@ float illuminant_a(float nm)
 	return 1.0f / (powf(m, 5.0f) * (expf(c2 / (m * 2856.0f)) - 1.0f));
 }
 
-//The papers offered, in UI order, each a folder under data/paper or, with none, RA5's own
-//analytic paper. 2383 is cinema print film, viewed here under D65 like the paper.
+//The papers offered, in UI order, each a folder under data/paper, named with their maker as
+//the profiles are. 2383 is cinema print film, viewed here under D65 like the paper, and only
+//offered printed to a lab's aim: anchored like paper it looks flat (CLAUDE.md).
 //lad, when set, is the density mid grey prints at, as a lab prints to its aim rather than a
 //paper's 18%. A cinema lab prints 2383 so the LAD patch reads about 1.0 (Status A 1.09 / 1.06 /
 //1.03), half a stop darker than paper, for a dark theatre: it puts grey on the stock's steep
 //part. The theatre's eye then takes that grey as mid grey, so it's shown at 18%, the print's
 //brighter tones going over paper white into a shoulder, see view_print.
+//silver, when set, is a silver gelatin B&W paper's characteristic curve in its folder: one
+//neutral image, no dyes (load_silver), at grade 2: Ilford's filter 2, Kodak's white light,
+//which its ISO range puts at grade 2.
 struct Paper
 {
 	const char* name;
 	const char* folder;
 	float lad = 0.0f;
+	const char* silver = nullptr;
 };
 
 const Paper papers[] = {
-	{"Endura Premier", "kodak_endura_premier"},
-	{"2383", "kodak_2383"},
-	{"2383 (LAD)", "kodak_2383", 1.0f},
-	{"RA5", nullptr},
+	{"Kodak Endura Premier", "kodak_endura_premier"},
+	{"Kodak 2383 (LAD)", "kodak_2383", 1.0f},
+	{"Ilford Multigrade IV RC", "ilford_multigrade_iv_rc", 0.0f, "density_curve_2.csv"},
+	{"Kodak Polymax II RC", "kodak_polymax_ii_rc", 0.0f, "density_curve_white.csv"},
 };
 const int32_t paper_count = sizeof(papers) / sizeof(papers[0]);
+
+//Silver papers print B&W rolls, the dye papers colour ones. The first of either kind.
+int32_t first_paper(bool silver)
+{
+	for(int32_t i = 0; i < paper_count; ++i)
+		if((papers[i].silver != nullptr) == silver) return i;
+	return 0;
+}
 
 //Reads "x, y" pairs, one per line, sorted on x.
 std::vector<glm::vec2> load_csv(const std::filesystem::path& path)
@@ -289,7 +301,7 @@ const char* negative_dyes_dir = "./data/film/negative/generic_a";
 const char* status_a_dir = "./data/densitometer/status_A";
 const char* status_m_dir = "./data/densitometer/status_M";
 
-//A paper as the bake needs it, whether a stock off its datasheet or the analytic one.
+//A paper as the bake needs it, a stock off its datasheet.
 struct PaperModel
 {
 	Dyes dyes;
@@ -299,6 +311,7 @@ struct PaperModel
 	std::vector<glm::vec3> amount; //each layer's dye amount over that range
 	glm::vec3 log_e_grey; //each layer's log E for its share of a neutral mid grey
 	float view_gain = 1.0f; //how much brighter the print is shown, its aim grey to 18%
+	bool silver = false; //amount is the silver's density, the same in all three, no dyes
 };
 
 //The print as the eye adapted to it sees it: scaled by gain, then above a knee rolled off
@@ -388,111 +401,37 @@ bool load_stock(const std::filesystem::path& paper_dir, PaperModel& out)
 	return true;
 }
 
-//RA5's analytic dyes, split like a speaker crossover on log wavelength: yellow a low pass,
-//magenta the band, cyan a high pass. They sum to a flat density, so equal amounts are
-//neutral and the black reaches D-max exactly. The crossovers are in nm, the slopes are the
-//crosstalk: shallower overlaps more and desaturates the shadows.
-//Real dyes also absorb a little outside their own band, the side absorptions, and two of them
-//show: side.x is how much magenta and cyan absorb in yellow's band, as a share of yellow,
-//which keeps a blue print from passing deep violet and going purple; side.y is how much cyan
-//absorbs in magenta's band, which darkens cyans and greens toward blue. With them the dyes no
-//longer sum flat, the grey balance makes up for it.
-Dyes crossover_dyes(glm::vec2 crossover, glm::vec2 slope, glm::vec2 side)
+//A silver B&W paper off its datasheet: one characteristic curve, reflection density over log
+//lux-s, D-min off so paper white is white. The silver is taken as neutral, its warm or cool
+//tone isn't in the data. Anchored where it prints 18%. false if missing or it can't reach grey.
+bool load_silver(const std::filesystem::path& curve_path, PaperModel& out)
 {
-	Dyes dyes(spectral_count);
-	for(int32_t i = 0; i < spectral_count; ++i)
-	{
-		float nm = (float)(spectral_lo + i * spectral_step);
-		float low = 1.0f / (1.0f + powf(crossover.x / nm, slope.x));
-		float high = 1.0f / (1.0f + powf(crossover.y / nm, slope.y));
-		//with unequal slopes the band can dip just under 0 far from both crossovers
-		float band = std::max(low - high, 0.0f);
-		float blue = side.x * (1.0f - low);
-		dyes[i] = glm::vec3(high + blue + side.y * band, band + blue, 1.0f - low);
-	}
-	return dyes;
-}
-
-//RA5's analytic paper, its controls. Each layer's transfer curve is a tanh in log10 density
-//from 0 at paper white to its dmax, mid grey at 0.745 with its slope held at gamma whatever
-//the D-max. A layer's density is in units of its share of the neutral grey, so equal
-//densities are neutral. gamma is the print's contrast against the scene, log print against
-//log scene at mid grey.
-//The defaults are Endura Premier as lut.hpp bakes it: each layer's most dye over its share of
-//the grey, its grey scale's slope 2.09 at mid grey, and its dyes least squares fitted over 400
-//to 700 nm, each peaking at 1 (rms 0.10), with the side absorptions that bring its six
-//primaries closest at 1 and 2 stops: mean dE 4.0 against 10.9 without, the cyan's in the green
-//doing most of it (cyan 17 to 4, green 13 to 4).
-struct RA5Settings
-{
-	glm::vec3 dmax = glm::vec3(2.64f, 2.36f, 2.26f); //C, M, Y layers
-	float gamma = 2.09f;
-	glm::vec2 crossover = glm::vec2(494.0f, 585.0f); //Y/M, M/C in nm
-	glm::vec2 slope = glm::vec2(30.0f, 40.0f);
-	glm::vec2 side = glm::vec2(0.05f, 0.08f); //in the blue, cyan's in the green, see crossover_dyes
-};
-
-bool operator==(const RA5Settings& a, const RA5Settings& b)
-{
-	return a.dmax == b.dmax && a.gamma == b.gamma && a.crossover == b.crossover && a.slope == b.slope
-		&& a.side == b.side;
-}
-
-//A tanh's centre and scale in paper log E, for a layer reaching dmax, so mid grey's 0.745
-//sits at log E 0. The paper sees the scene through the negative, so its own slope is gamma
-//over the negative's.
-glm::vec2 ra5_curve_shape(float dmax, float gamma)
-{
-	const float grey_print = -log10f(0.18f);
-	float grey_t = 2.0f * grey_print / dmax - 1.0f;
-	float paper_gamma = gamma / film_gamma;
-	return glm::vec2(atanhf(grey_t), 2.0f * paper_gamma / (dmax * (1.0f - grey_t * grey_t)));
-}
-
-//The analytic paper's layer densities at a paper log E, relative to mid grey's.
-glm::vec3 ra5_density(const RA5Settings& settings, float log_e)
-{
-	glm::vec3 out;
-	for(int32_t k = 0; k < 3; ++k)
-	{
-		glm::vec2 shape = ra5_curve_shape(settings.dmax[k], settings.gamma);
-		out[k] = settings.dmax[k] * 0.5f * (1.0f + tanhf(shape.y * log_e + shape.x));
-	}
-	return out;
-}
-
-//The ideal paper reads the negative exactly as Status M does, no crosstalk.
-PaperModel analytic_paper(const RA5Settings& settings)
-{
-	PaperModel out;
-	out.dyes = crossover_dyes(settings.crossover, settings.slope, settings.side);
-	out.to_paper = glm::mat3(1.0f);
-
-	//each layer's density times its dye amount per unit density in the neutral grey
-	const float grey_print = -log10f(0.18f);
-	glm::vec3 dye_scale = solve_grey_dyes(out.dyes, glm::vec3(grey_print)) / grey_print;
-
-	//4 either side of each tanh's centre is flat to 1e-3 of its D-max
-	out.log_e_lo = INFINITY;
-	out.log_e_hi = -INFINITY;
-	for(int32_t k = 0; k < 3; ++k)
-	{
-		glm::vec2 shape = ra5_curve_shape(settings.dmax[k], settings.gamma);
-		out.log_e_lo = std::min(out.log_e_lo, (-4.0f - shape.x) / shape.y);
-		out.log_e_hi = std::max(out.log_e_hi, (4.0f - shape.x) / shape.y);
-	}
-	out.log_e_grey = glm::vec3(0.0f);
+	std::vector<glm::vec2> curve = load_csv(curve_path);
+	if(curve.size() < 2) return false;
+	out.silver = true;
+	out.log_e_lo = curve.front().x;
+	out.log_e_hi = curve.back().x;
 	out.amount.resize(curve_size);
 	for(int32_t i = 0; i < curve_size; ++i)
 	{
 		float log_e = out.log_e_lo + (out.log_e_hi - out.log_e_lo) * (float)i / (float)(curve_size - 1);
-		out.amount[i] = ra5_density(settings, log_e) * dye_scale;
+		//traced by hand or off a PDF, it can wobble; density only grows with exposure
+		float density = std::max(interpolate(curve, log_e) - curve.front().y, 0.0f);
+		if(i > 0) density = std::max(density, out.amount[i - 1].x);
+		out.amount[i] = glm::vec3(density);
 	}
-	return out;
+
+	float grey = -log10f(0.18f);
+	if(out.amount.back().x <= grey) return false;
+	int32_t i = 1;
+	while(out.amount[i].x < grey) ++i;
+	float t = (grey - out.amount[i - 1].x) / (out.amount[i].x - out.amount[i - 1].x);
+	out.log_e_grey = glm::vec3(out.log_e_lo + (out.log_e_hi - out.log_e_lo) * ((float)(i - 1) + t) / (float)(curve_size - 1));
+	return true;
 }
 
 //The print of a positive, in stops from mid grey per channel, linear Rec.709. The chain:
-//  positive -> the negative's Status M densities, undoing invert.fs
+//  positive -> the negative's Status M densities relative to grey, undoing invert()
 //  -> the log exposures the paper's layers get, through the paper's own sensitivities
 //  -> each layer's dye amount, through its characteristic curve
 //  -> the colour those dyes show under D65.
@@ -500,21 +439,33 @@ glm::vec3 print_stops(const PaperModel& paper, glm::vec3 stops)
 {
 	//a denser negative passes less light, so the paper's exposure falls as the negative's
 	//density rises
+	if(paper.silver)
+	{
+		//one emulsion exposed by the light through all three of the negative's channels,
+		//summed. It weighs them as the eye would, Rec.709's luma: a B&W negative is the same in
+		//all three, so for one the weights don't matter, and the paper's own sensitivity is
+		//blue-green only, which would print a colour negative's reds black. Grey passes 1 in
+		//each so it lands on the paper's grey. The print is the silver's reflectance
+		const glm::vec3 luma(0.2126f, 0.7152f, 0.0722f);
+		glm::vec3 transmission = glm::pow(glm::vec3(10.0f), -film_gamma * stops * log10f(2.0f));
+		glm::vec3 log_e = paper.log_e_grey + glm::vec3(log10f(glm::dot(luma, transmission)));
+		return glm::vec3(powf(10.0f, -sample_amount(paper, log_e).x));
+	}
+	//the negative's grey sits at 0.63 above D-min, which cancels; the round trip is kept
+	//because without it the floats move by an ulp, the profiles' contents change and
+	//Lightroom shows every one twice
+	const float grey_density = 0.63f;
 	glm::vec3 negative = grey_density + film_gamma * stops * log10f(2.0f);
 	glm::vec3 log_e = paper.log_e_grey - paper.to_paper * (negative - grey_density);
 	return view_print(render_dyes(paper.dyes, sample_amount(paper, log_e)), paper.view_gain);
 }
 
-//A paper by its entry in papers, the analytic one at these settings. false if a stock's data
-//is missing.
-bool load_paper(const Paper& paper, const RA5Settings& ra5, PaperModel& out)
+//A paper by its entry in papers. false if its data is missing.
+bool load_paper(const Paper& paper, PaperModel& out)
 {
-	if(!paper.folder)
-	{
-		out = analytic_paper(ra5);
-		return true;
-	}
-	if(!load_stock(std::filesystem::path("./data/paper") / paper.folder, out)) return false;
+	std::filesystem::path dir = std::filesystem::path("./data/paper") / paper.folder;
+	if(paper.silver) return load_silver(dir / paper.silver, out);
+	if(!load_stock(dir, out)) return false;
 
 	//the printer lights: each layer's exposure moved until grey prints neutral at the aim. A
 	//layer mostly sets its own dye's colour, and the paper's slope near grey is around 3, so

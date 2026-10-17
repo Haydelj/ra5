@@ -10,9 +10,17 @@
 //How long a thumbnail's long edge is, in pixels.
 const uint32_t thumbnail_size = 256;
 
-//Background decoders. A thumbnail is a full decode, so only a few at once, or the prefetch
-//of the image being looked at falls behind.
-const uint32_t contact_sheet_workers = 3;
+//Background decoders: every hardware thread but the main one and the prefetch's (the current
+//image and prefetch_reach either side), so the image being looked at never waits behind a
+//thumbnail. At least one, and at most 8: each holds a full decode, about 300 MB for a 16 MP
+//scan, while it works
+uint32_t contact_sheet_workers()
+{
+	//0 when it can't tell
+	uint32_t threads = std::thread::hardware_concurrency();
+	uint32_t reserved = 1 + 2 * prefetch_reach + 1;
+	return std::clamp(threads > reserved ? threads - reserved : 1u, 1u, 8u);
+}
 
 //The thumbnails' decoding, each file's result landing in its promise.
 struct ContactSheet
@@ -29,7 +37,7 @@ void start_contact_sheet(ContactSheet& sheet, const std::vector<std::string>& pa
 	for(std::promise<Image>& promise : sheet.promises)
 		sheet.images.push_back(promise.get_future().share());
 
-	for(uint32_t w = 0; w < contact_sheet_workers; ++w)
+	for(uint32_t w = 0, count = contact_sheet_workers(); w < count; ++w)
 	{
 		sheet.workers.emplace_back([&sheet, &paths]()
 		{

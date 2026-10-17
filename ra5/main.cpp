@@ -19,18 +19,15 @@ int main()
     uint32_t tri = create_screen_tri();
 
     //every paper baked up front, switching is just a texture
-    RA5Settings ra5, ra5_baked;
     uint32_t paper_luts[paper_count];
     for(int32_t i = 0; i < paper_count; ++i)
     {
         PaperModel model;
-        if(!load_paper(papers[i], ra5, model)) return 1;
+        if(!load_paper(papers[i], model)) return 1;
         paper_luts[i] = upload_lut(bake_paper(model));
     }
-    int32_t paper = 0; //Endura Premier
-    bool show_ra5 = false;
-    //drawn faint behind RA5's dyes, the stock they started from
-    Dyes endura_dyes = load_dyes("./data/paper/kodak_endura_premier");
+    //the paper last picked for colour rolls and for B&W ones, by whether it's silver
+    int32_t papers_picked[2] = {first_paper(false), first_paper(true)};
 
     InvertSettings invert_settings;
     Texture negative;
@@ -55,6 +52,13 @@ int main()
             loaded = index;
         }
 
+        //the roll's average prints grey: its exposure and white balance
+        update_grey(roll);
+        invert_settings.grey = roll.grey;
+        //colour until a frame says otherwise
+        update_channels(roll);
+        bool mono = roll.channels == 1;
+
         begin_ui();
         int32_t picked = pick_roll(rolls, roll_index);
         if(picked != roll_index)
@@ -70,25 +74,15 @@ int main()
         index = browse(roll.paths, index);
         index = pick_from_sheet(roll.thumbnails, index);
         edit_invert(invert_settings);
-        paper = pick_paper(paper, show_ra5);
+        papers_picked[mono] = pick_paper(papers_picked[mono], mono);
+        int32_t paper = papers_picked[mono];
         finish_roll_export(roll_export);
-        ExportClicks export_clicks = export_buttons(roll_export.done, roll_running(roll_export) ? roll_export.total : 0);
-        if(export_clicks.profiles) write_profiles(ra5_baked);
-        if(export_clicks.roll) start_roll_export(roll_export, roll.paths, invert_settings, papers[paper], ra5_baked);
-        if(!papers[paper].folder && show_ra5) edit_ra5(ra5, &endura_dyes, show_ra5);
+        ExportClicks export_clicks = export_buttons(roll_export.done, roll_running(roll_export) ? roll_export.total : 0, roll.measured);
+        if(export_clicks.profiles) write_profiles();
+        if(export_clicks.roll) start_roll_export(roll_export, roll.paths, invert_settings, papers[paper]);
 
-        //the analytic paper rebaked once a slider is let go, a bake is too slow to drag
-        if(!papers[paper].folder && !(ra5 == ra5_baked) && !ImGui::IsAnyItemActive())
-        {
-            PaperModel model;
-            load_paper(papers[paper], ra5, model);
-            glDeleteTextures(1, &paper_luts[paper]);
-            paper_luts[paper] = upload_lut(bake_paper(model));
-            ra5_baked = ra5;
-        }
-
-        if(export_clicks.frame && loaded >= 0)
-            export_dng(current.get(), roll.paths[loaded], invert_settings, papers[paper], ra5_baked);
+        if(export_clicks.frame && loaded >= 0 && roll.measured)
+            export_dng(current.get(), roll.paths[loaded], invert_settings, papers[paper]);
 
         set_invert(display, invert_settings);
         print_thumbnails(roll.sheet, roll.thumbnails, display, tri, paper_luts[paper]);

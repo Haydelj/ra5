@@ -16,15 +16,12 @@ set(Header_Files
     "imstb_textedit.h"
     "imstb_truetype.h"
     "invert.hpp"
-    "lodepng.h"
     "lut.hpp"
     "profile.hpp"
     "raw.hpp"
     "roll.hpp"
     "shader.hpp"
-    "stb_image.h"
     "stdafx.hpp"
-    "tiny_dng_loader.h"
     "tiny_dng_writer.h"
     "ui.hpp"
     "window.hpp"
@@ -38,7 +35,6 @@ set(Source_Files
     "imgui_impl_opengl3.cpp"
     "imgui_tables.cpp"
     "imgui_widgets.cpp"
-    "lodepng.cpp"
     "main.cpp"
 )
 source_group("Source Files" FILES ${Source_Files})

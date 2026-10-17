@@ -13,21 +13,20 @@ uniform float exposure; //stops
 uniform float contrast; //log2 of the gamma multiplier
 uniform float temp;
 uniform float tint;
-uniform vec3 film_base;
+uniform vec3 grey; //the scan at mid grey, the roll's
 uniform float film_gamma;
-uniform float grey_density;
 
 out vec4 FragColor;
 
 //invert in invert.hpp, kept in sync by hand
 vec3 invert(vec3 color)
 {
-	//dividing by the base takes the mask out and leaves the density above D-min. the floor
-	//keeps a scan's black (the film holder, clipped noise) off infinity
-	vec3 above_base = film_base / max(color, 1.0e-6);
-	//gamma 1 about the grey card, exposed. exposure comes first so contrast pivots on mid grey
-	//as exposed, and its stops are scaled by the contrast
-	vec3 positive = pow(above_base / pow(10.0, grey_density), vec3(1.0 / film_gamma)) * exp2(exposure);
+	//density relative to the roll's grey. the floor keeps a scan's black (the film holder,
+	//clipped noise) off infinity
+	vec3 density = log(grey / max(color, 1.0e-6)) / log(10.0);
+	//gamma 1 about grey, exposed. exposure comes first so contrast pivots on mid grey as
+	//exposed, and its stops are scaled by the contrast
+	vec3 positive = pow(vec3(10.0), density / film_gamma) * exp2(exposure);
 	positive = 0.18 * pow(positive, vec3(exp2(contrast)));
 
 	//gains on the scene-linear positive. temp moves red and blue half a stop each way per

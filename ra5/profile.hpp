@@ -103,16 +103,10 @@ const double xyz_to_prophoto[9] =
 	 0.0000000,  0.0000000,  1.2118128,
 };
 
-//"RA5 Endura Premier", or for RA5's own paper its settings, so different settings never
-//share a name. The DCP's file name too, so no slashes.
-std::string profile_name(const Paper& paper, const RA5Settings& ra5)
+//"RA5 Kodak Endura Premier". The DCP's file name too, so no slashes.
+std::string profile_name(const Paper& paper)
 {
-	char buffer[128];
-	if(paper.folder) snprintf(buffer, sizeof(buffer), "RA5 %s", paper.name);
-	else snprintf(buffer, sizeof(buffer), "RA5 (D-max %.2f %.2f %.2f, gamma %.2f, %.0fs%.0f %.0fs%.0f, side %.2f %.2f)",
-		ra5.dmax.x, ra5.dmax.y, ra5.dmax.z, ra5.gamma, ra5.crossover.x, ra5.slope.x, ra5.crossover.y, ra5.slope.y,
-		ra5.side.x, ra5.side.y);
-	return buffer;
+	return std::string("RA5 ") + paper.name;
 }
 
 //The paper's grey scale as a ProfileToneCurve, a flat list of (x, y) pairs. The curve sees
@@ -291,7 +285,7 @@ struct ProfileTag
 
 //Everything the profile is, in one place. CameraCalibrationSignature is left out here and in
 //the DNG: a profile only binds to a file when the two match.
-std::vector<ProfileTag> build_profile(const Paper& paper, const RA5Settings& ra5, const PaperModel& model)
+std::vector<ProfileTag> build_profile(const Paper& paper, const PaperModel& model)
 {
 	std::vector<float> curve = tone_curve(model);
 	std::vector<float> look = look_table(model, curve);
@@ -299,7 +293,7 @@ std::vector<ProfileTag> build_profile(const Paper& paper, const RA5Settings& ra5
 		{50708, 2, "RA5", {}}, //UniqueCameraModel, what binds the profile to our DNGs
 		{50721, 10, "", std::vector<double>(xyz_to_prophoto, xyz_to_prophoto + 9)}, //ColorMatrix1
 		{50778, 3, "", {23}}, //CalibrationIlluminant1, D50 so nothing is adapted
-		{50936, 2, profile_name(paper, ra5), {}}, //ProfileName
+		{50936, 2, profile_name(paper), {}}, //ProfileName
 		{50940, 11, "", std::vector<double>(curve.begin(), curve.end())}, //ProfileToneCurve
 		{50941, 4, "", {0}}, //ProfileEmbedPolicy, allow copying
 		{50964, 10, "", std::vector<double>(prophoto_to_xyz, prophoto_to_xyz + 9)}, //ForwardMatrix1

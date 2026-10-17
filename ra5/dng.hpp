@@ -1,6 +1,5 @@
 #pragma once
 #include "stdafx.hpp"
-#include "shader.hpp"
 #include "profile.hpp"
 #include "raw.hpp"
 #include "invert.hpp"
@@ -259,7 +258,7 @@ std::vector<uint16_t> positive_samples(const Image& image, const InvertSettings&
 	std::vector<uint16_t> samples(count * 3);
 	for(size_t i = 0; i < count; ++i)
 	{
-		//B&W is grey in all three, through each channel's own base
+		//B&W is grey in all three, its grey measured grey too
 		const uint16_t* p = &image.pixels[i * image.channels];
 		for(uint32_t c = 0; c < 3; ++c)
 			samples[i * 3 + c] = table[p[image.channels == 3 ? c : 0]][c];
@@ -370,19 +369,17 @@ std::string export_path(const std::string& input)
 }
 
 //The negative inverted at settings and printed through paper, written under input's name in
-//./output. ra5 is the settings RA5's paper was last baked at, so the profile matches the
-//preview. No GL, so it can run on any thread.
-bool export_dng(const Image& negative, const std::string& input, const InvertSettings& settings, const Paper& paper,
-	const RA5Settings& ra5)
+//./output. No GL, so it can run on any thread.
+bool export_dng(const Image& negative, const std::string& input, const InvertSettings& settings, const Paper& paper)
 {
 	PaperModel model;
-	if(negative.pixels.empty() || !load_paper(paper, ra5, model)) return false;
+	if(negative.pixels.empty() || !load_paper(paper, model)) return false;
 	return write_dng(export_path(input), positive_samples(negative, settings), negative.width, negative.height,
-		build_profile(paper, ra5, model));
+		build_profile(paper, model));
 }
 
-//Every file of a roll exported in the background at the settings, paper and RA5 settings it started
-//with, so the sliders can move on meanwhile. Each worker decodes, inverts and writes a whole
+//Every file of a roll exported in the background at the settings and paper it started with,
+// so the sliders can move on meanwhile. Each worker decodes, inverts and writes a whole
 //frame, no GL. One per core but one, left for the UI: a decode is single threaded, so this is
 //what keeps them all busy. A 16 MP scan peaks around 350 MB in flight.
 uint32_t roll_workers()
@@ -401,12 +398,12 @@ struct RollExport
 
 //Does nothing if one is already running.
 void start_roll_export(RollExport& roll, const std::vector<std::string>& paths, const InvertSettings& settings,
-	const Paper& paper, const RA5Settings& ra5)
+	const Paper& paper)
 {
 	PaperModel model;
-	if(!roll.workers.empty() || !load_paper(paper, ra5, model)) return;
+	if(!roll.workers.empty() || !load_paper(paper, model)) return;
 	//every frame carries the same profile, built once
-	auto profile = std::make_shared<const std::vector<ProfileTag>>(build_profile(paper, ra5, model));
+	auto profile = std::make_shared<const std::vector<ProfileTag>>(build_profile(paper, model));
 	roll.next = 0;
 	roll.done = 0;
 	roll.total = (int32_t)paths.size();
@@ -537,14 +534,14 @@ bool write_dcp(const std::string& path, const std::vector<ProfileTag>& profile)
 	return file.good();
 }
 
-//Every paper's DCP into ./output, named as the profile, RA5's at the settings last baked.
-//Imported into Lightroom, any exported DNG can switch between them.
-void write_profiles(const RA5Settings& ra5)
+//Every paper's DCP into ./output, named as the profile. Imported into Lightroom, any exported
+//DNG can switch between them.
+void write_profiles()
 {
 	for(const Paper& paper : papers)
 	{
 		PaperModel model;
-		if(!load_paper(paper, ra5, model)) continue;
-		write_dcp("./output/" + profile_name(paper, ra5) + ".dcp", build_profile(paper, ra5, model));
+		if(!load_paper(paper, model)) continue;
+		write_dcp("./output/" + profile_name(paper) + ".dcp", build_profile(paper, model));
 	}
 }
