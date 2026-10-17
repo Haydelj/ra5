@@ -4,6 +4,8 @@ set(PROJECT_NAME ra5)
 # Source groups
 ################################################################################
 set(Header_Files
+    "contact_sheet.hpp"
+    "dng.hpp"
     "imconfig.h"
     "imgui.h"
     "imgui_impl_glfw.h"
@@ -13,12 +15,19 @@ set(Header_Files
     "imstb_rectpack.h"
     "imstb_textedit.h"
     "imstb_truetype.h"
+    "invert.hpp"
     "lodepng.h"
+    "lut.hpp"
+    "profile.hpp"
+    "raw.hpp"
+    "roll.hpp"
     "shader.hpp"
     "stb_image.h"
     "stdafx.hpp"
     "tiny_dng_loader.h"
     "tiny_dng_writer.h"
+    "ui.hpp"
+    "window.hpp"
 )
 source_group("Header Files" FILES ${Header_Files})
 

@@ -16,5 +16,11 @@
 #include <vector>
 #include <string>
 #include <filesystem>
+#include <algorithm>
+#include <chrono>
+#include <future>
+#include <map>
+#include <thread>
+#include <atomic>
 #include <fstream>
 #include <iostream>

@@ -1,396 +1,19 @@
 #pragma once
 #include "stdafx.hpp"
-#include "color.hpp"
+#include "shader.hpp"
+#include "profile.hpp"
+#include "raw.hpp"
+#include "invert.hpp"
 
 #define TINY_DNG_WRITER_IMPLEMENTATION
 #include "tiny_dng_writer.h"
 
-//The paper curve as Lightroom has to see it, and the two writers that carry it: a
-//standalone DCP, and the linear DNG with the same profile embedded.
-
-//Mid grey in log space, matches the shaders.
-static const float log_grey = -1.71479842809f;
-
-//paper density is log10, the curve works in natural log
-static const float log10_to_ln = 2.30258509f;
-
-//The paper curve from proccess.fs, kept in sync by hand.
-static float paper_curve(float log_in, float dmax)
-{
-	float grey_t = 2.0f * log_grey / dmax + 1.0f;
-	float grey = atanhf(grey_t);
-	//mid grey slope held at 2.0 whatever the D-max, see proccess.fs
-	const float paper_slope = 2.0f;
-	float scale = paper_slope / (0.5f * dmax * (1.0f - grey_t * grey_t));
-	float log_out = log_in * scale + grey;
-	log_out = tanhf(log_out) * 0.5f - 0.5f;
-	return log_out * dmax - log_grey;
-}
-
-//Lightroom runs BaselineExposure through its exposure operator rather than a multiply:
-//white is held and the gain is given back through a shoulder, so a file tagged +3 renders
-//its highlights well below 8x. Our tone curve is applied after that and has to undo it.
-//Measured off a 256 patch chart carrying an identity tone curve at BaselineExposure 3,
-//as the render against the post baseline value, log spaced in x over [0.004, 8.0].
-//
-//Gain upstream of the operator composes into it as a plain multiply, the Exposure slider
-//included: charts at -1, 0 and +1 match the table read at x/2 and 2x to 0.044 stops. So
-//one inverse covers every Exposure setting, and the slider moves the paper along its
-//print exposure axis the way enlarger time does.
-static const float lr_shoulder_x0 = 0.004f;
-static const float lr_shoulder_x1 = 8.0f;
-static const float lr_shoulder[] = {
-	0.003109f, 0.003238f, 0.003358f, 0.003460f, 0.003594f, 0.003674f, 0.003799f, 0.003931f,
-	0.004068f, 0.004210f, 0.004345f, 0.004498f, 0.004652f, 0.004816f, 0.004978f, 0.005142f,
-	0.005316f, 0.005502f, 0.005686f, 0.005883f, 0.006078f, 0.006285f, 0.006492f, 0.006710f,
-	0.006937f, 0.007164f, 0.007412f, 0.007661f, 0.007921f, 0.008181f, 0.008451f, 0.008733f,
-	0.009025f, 0.009329f, 0.009644f, 0.009960f, 0.010288f, 0.010623f, 0.010972f, 0.011335f,
-	0.011711f, 0.012098f, 0.012489f, 0.012891f, 0.013304f, 0.013729f, 0.014174f, 0.014632f,
-	0.015100f, 0.015589f, 0.016081f, 0.016597f, 0.017123f, 0.017678f, 0.018244f, 0.018832f,
-	0.019442f, 0.020063f, 0.020708f, 0.021372f, 0.022049f, 0.022754f, 0.023480f, 0.024232f,
-	0.024997f, 0.025794f, 0.026613f, 0.027454f, 0.028327f, 0.029225f, 0.030149f, 0.031118f,
-	0.032094f, 0.033111f, 0.034151f, 0.035233f, 0.036340f, 0.037489f, 0.038673f, 0.039887f,
-	0.041148f, 0.042436f, 0.043754f, 0.045124f, 0.046530f, 0.047987f, 0.049487f, 0.051043f,
-	0.052632f, 0.054275f, 0.055965f, 0.057708f, 0.059508f, 0.061364f, 0.063289f, 0.065266f,
-	0.067302f, 0.069394f, 0.071550f, 0.073774f, 0.076063f, 0.078428f, 0.080861f, 0.083372f,
-	0.085960f, 0.088624f, 0.091367f, 0.094199f, 0.097119f, 0.100129f, 0.103238f, 0.106442f,
-	0.109744f, 0.113147f, 0.116649f, 0.120262f, 0.123974f, 0.127808f, 0.131754f, 0.135822f,
-	0.140006f, 0.144318f, 0.148775f, 0.153348f, 0.158064f, 0.162938f, 0.167961f, 0.173136f,
-	0.178455f, 0.183953f, 0.189617f, 0.195452f, 0.201444f, 0.207600f, 0.213947f, 0.220464f,
-	0.227141f, 0.233979f, 0.240994f, 0.248180f, 0.255526f, 0.263036f, 0.270715f, 0.278564f,
-	0.286582f, 0.294758f, 0.303105f, 0.311631f, 0.320324f, 0.329196f, 0.338243f, 0.347457f,
-	0.356843f, 0.366400f, 0.376120f, 0.386000f, 0.396031f, 0.406199f, 0.416487f, 0.426888f,
-	0.437379f, 0.447962f, 0.458615f, 0.469312f, 0.480054f, 0.490834f, 0.501629f, 0.512440f,
-	0.523266f, 0.534094f, 0.544912f, 0.555728f, 0.566514f, 0.577273f, 0.588006f, 0.598700f,
-	0.609339f, 0.619922f, 0.630447f, 0.640902f, 0.651278f, 0.661571f, 0.671772f, 0.681879f,
-	0.691880f, 0.701766f, 0.711532f, 0.721178f, 0.730694f, 0.740072f, 0.749311f, 0.758404f,
-	0.767345f, 0.776125f, 0.784746f, 0.793200f, 0.801485f, 0.809591f, 0.817520f, 0.825267f,
-	0.832829f, 0.840204f, 0.847389f, 0.854383f, 0.861184f, 0.867790f, 0.874200f, 0.880414f,
-	0.886433f, 0.892255f, 0.897881f, 0.903314f, 0.908552f, 0.913597f, 0.918449f, 0.923115f,
-	0.927596f, 0.931893f, 0.936006f, 0.939942f, 0.943701f, 0.947290f, 0.950710f, 0.953969f,
-	0.957066f, 0.960010f, 0.962801f, 0.965444f, 0.967945f, 0.970311f, 0.972544f, 0.974651f,
-	0.976633f, 0.978498f, 0.980249f, 0.981894f, 0.983435f, 0.984877f, 0.986228f, 0.987492f,
-	0.988672f, 0.989773f, 0.990804f, 0.991769f, 0.992671f, 0.993515f, 0.994308f, 0.995056f,
-	0.995784f, 0.996470f, 0.997115f, 0.997708f, 0.998262f, 0.998770f, 0.999343f, 1.000000f
-};
-
-//Inverts the shoulder. u is what Lightroom hands the tone curve, the return is the post
-//baseline value that produced it. The table is log spaced in x and close to a power law
-//in the toe, so the whole thing interpolates in log-log.
-static float lr_shoulder_inv(float u)
-{
-	const int count = (int)(sizeof(lr_shoulder) / sizeof(lr_shoulder[0]));
-	const float log_x0 = logf(lr_shoulder_x0);
-	const float step = (logf(lr_shoulder_x1) - log_x0) / (float)(count - 1);
-
-	if(u <= 0.0f) return 0.0f;
-	if(u >= lr_shoulder[count - 1]) return lr_shoulder_x1;
-
-	//below the measured range the toe is a straight line in log-log, so run the first
-	//segment's slope back out rather than clamping and flattening the black end
-	if(u < lr_shoulder[0])
-	{
-		float slope = step / (logf(lr_shoulder[1]) - logf(lr_shoulder[0]));
-		return expf(log_x0 + (logf(u) - logf(lr_shoulder[0])) * slope);
-	}
-
-	int lo = 0, hi = count - 1;
-	while(hi - lo > 1)
-	{
-		int mid = (lo + hi) / 2;
-		if(lr_shoulder[mid] <= u) lo = mid; else hi = mid;
-	}
-	float t = (logf(u) - logf(lr_shoulder[lo])) /
-		(logf(lr_shoulder[hi]) - logf(lr_shoulder[lo]));
-	return expf(log_x0 + ((float)lo + t) * step);
-}
-
-//Samples a paper curve as a ProfileToneCurve, a flat list of (x, y) pairs. curve maps log
-//in to log out in the paper_curve convention.
-//The curve sees Lightroom's render, not our linear value, so each sample is carried back
-//through the shoulder first. Mid grey sits at 0.09 there against our 0.18, hence the
-//doubling on the way out of the inverse.
-template<typename Curve>
-static std::vector<float> sample_tone_curve(Curve curve)
-{
-	const uint32_t point_count = 256;
-	std::vector<float> samples;
-	samples.reserve(point_count * 2);
-	for(uint32_t i = 0; i < point_count; ++i)
-	{
-		//squared spacing, even spacing leaves the reader's spline to invent the toe
-		float t = (float)i / (float)(point_count - 1);
-		float x = t * t;
-
-		//paper black, the curve asymptotes to this and never reaches 0
-		float log_in = -1e3f;
-		if(x > 0.0f) log_in = logf(lr_shoulder_inv(x) * 2.0f) - log_grey;
-		float y = expf(curve(log_in) + log_grey);
-		samples.push_back(x);
-		samples.push_back(glm::clamp(y, 0.0f, 1.0f));
-	}
-	return samples;
-}
-
-static std::vector<float> paper_tone_curve(float dmax)
-{
-	return sample_tone_curve([dmax](float log_in) { return paper_curve(log_in, dmax); });
-}
-
-//A paper's measured characteristic curve, the green layer only, so it carries tone and
-//not colour.
-struct PaperStock
-{
-	std::string name;
-	std::vector<float> log_e; //log10 paper exposure, ascending
-	std::vector<float> density; //above paper base
-	float log_e_grey; //the exposure that prints mid grey
-};
-
-//The paper's log E is the negative's density turned around, so scene log E reaches it
-//scaled by the negative's gamma. 0.6 is a typical C-41 green layer, which puts the stocks'
-//mid slopes at 1.5 to 2.1 against the 2.0 of paper_curve.
-static const float negative_gamma = 0.6f;
-
-//Reads <dir>/density_curve_g.csv, one "log E, density" pair per line. D-min is taken off
-//so paper white renders as white, the way the eye adapts to a print.
-static bool load_paper_stock(const std::filesystem::path& dir, PaperStock& stock)
-{
-	std::ifstream file(dir / "density_curve_g.csv");
-	if(!file) return false;
-
-	stock.log_e.clear();
-	stock.density.clear();
-	float x, y;
-	char comma;
-	while(file >> x >> comma >> y)
-	{
-		//datasheet traces wobble in the toe, a tone curve has to be monotonic
-		if(!stock.density.empty()) y = std::max(y, stock.density.back());
-		stock.log_e.push_back(x);
-		stock.density.push_back(y);
-	}
-	if(stock.log_e.size() < 2) return false;
-
-	float dmin = stock.density.front();
-	for(float& d : stock.density) d -= dmin;
-
-	//mid grey reflectance, 0.18, as a density
-	const float grey_density = -log10f(0.18f);
-	if(stock.density.back() < grey_density) return false;
-	stock.log_e_grey = stock.log_e.back();
-	for(size_t i = 1; i < stock.density.size(); ++i)
-	{
-		if(stock.density[i] >= grey_density)
-		{
-			float t = (grey_density - stock.density[i - 1]) / (stock.density[i] - stock.density[i - 1]);
-			stock.log_e_grey = stock.log_e[i - 1] + t * (stock.log_e[i] - stock.log_e[i - 1]);
-			break;
-		}
-	}
-
-	//kodak_portra_endura -> RA5 Kodak Portra Endura
-	stock.name = "RA5";
-	std::string folder = dir.filename().string();
-	bool word_start = true;
-	for(char c : folder)
-	{
-		if(c == '_') { word_start = true; continue; }
-		if(word_start) { stock.name += ' '; c = (char)toupper((unsigned char)c); }
-		stock.name += c;
-		word_start = false;
-	}
-	return true;
-}
-
-//The stock as a paper curve: log in and out both natural log about mid grey. A brighter
-//scene is a thinner negative and so less paper exposure, hence the sign flip. Past the
-//datasheet's ends the curve holds at D-max and paper white.
-static float stock_curve(const PaperStock& stock, float log_in)
-{
-	float x = stock.log_e_grey - negative_gamma * log_in / log10_to_ln;
-	float d;
-	if(x <= stock.log_e.front()) d = stock.density.front();
-	else if(x >= stock.log_e.back()) d = stock.density.back();
-	else
-	{
-		size_t hi = std::upper_bound(stock.log_e.begin(), stock.log_e.end(), x) - stock.log_e.begin();
-		size_t lo = hi - 1;
-		float t = (x - stock.log_e[lo]) / (stock.log_e[hi] - stock.log_e[lo]);
-		d = stock.density[lo] + t * (stock.density[hi] - stock.density[lo]);
-	}
-	return -d * log10_to_ln - log_grey;
-}
-
-//The name carries D-max, so profiles at different settings stay distinct in Lightroom
-//instead of collapsing onto one another.
-static std::string paper_profile_name(float dmax)
-{
-	char buffer[32];
-	snprintf(buffer, sizeof(buffer), "RA5 (D-max %.1f)", dmax);
-	return buffer;
-}
-
-//One tag in the profile's IFD, with its value already in file order.
-struct DcpEntry
-{
-	uint16_t tag;
-	uint16_t type;
-	uint32_t count;
-	std::vector<uint8_t> data;
-};
-
-static void dcp_append(std::vector<uint8_t>& out, const void* src, size_t size)
-{
-	const uint8_t* bytes = (const uint8_t*)src;
-	out.insert(out.end(), bytes, bytes + size);
-}
-
-static void dcp_add_string(std::vector<DcpEntry>& entries, uint16_t tag, const std::string& value)
-{
-	DcpEntry e = {tag, 2, (uint32_t)value.size() + 1, {}};
-	dcp_append(e.data, value.c_str(), value.size() + 1);
-	entries.push_back(e);
-}
-
-static void dcp_add_short(std::vector<DcpEntry>& entries, uint16_t tag, uint16_t value)
-{
-	DcpEntry e = {tag, 3, 1, {}};
-	dcp_append(e.data, &value, sizeof(value));
-	entries.push_back(e);
-}
-
-static void dcp_add_long(std::vector<DcpEntry>& entries, uint16_t tag, uint32_t value)
-{
-	DcpEntry e = {tag, 4, 1, {}};
-	dcp_append(e.data, &value, sizeof(value));
-	entries.push_back(e);
-}
-
-static void dcp_add_floats(std::vector<DcpEntry>& entries, uint16_t tag, const std::vector<float>& values)
-{
-	DcpEntry e = {tag, 11, (uint32_t)values.size(), {}};
-	dcp_append(e.data, values.data(), values.size() * sizeof(float));
-	entries.push_back(e);
-}
-
-static void dcp_add_srationals(std::vector<DcpEntry>& entries, uint16_t tag, const double* values, uint32_t count)
-{
-	DcpEntry e = {tag, 10, count, {}};
-	for(uint32_t i = 0; i < count; ++i)
-	{
-		int32_t numerator = (int32_t)llround(values[i] * 10000.0);
-		int32_t denominator = 10000;
-		dcp_append(e.data, &numerator, sizeof(numerator));
-		dcp_append(e.data, &denominator, sizeof(denominator));
-	}
-	entries.push_back(e);
-}
-
-//Writes a DNG camera profile holding a tone curve, so Lightroom can apply the paper
-//rendering to the linear DNGs instead of its own default. A DCP is a TIFF with magic
-//0x4352 and no image data, bound to our files through UniqueCameraModel.
-static bool write_dcp(const std::string& path, const std::string& name, const std::vector<float>& curve)
-{
-	std::vector<DcpEntry> entries;
-
-	double color_matrix[9];
-	profile_color_matrix(color_matrix);
-
-	//CameraCalibrationSignature is omitted here and in the DNG, a profile only binds
-	//to a file when the two signatures match
-	dcp_add_string(entries, 50708, "RA5"); //UniqueCameraModel
-	dcp_add_srationals(entries, 50721, color_matrix, 9); //ColorMatrix1
-	dcp_add_short(entries, 50778, 21); //CalibrationIlluminant1, D65
-	dcp_add_string(entries, 50936, name); //ProfileName
-	dcp_add_floats(entries, 50940, curve); //ProfileToneCurve
-	dcp_add_long(entries, 50941, 0); //ProfileEmbedPolicy, allow copying
-
-	std::sort(entries.begin(), entries.end(),
-		[](const DcpEntry& a, const DcpEntry& b) { return a.tag < b.tag; });
-
-	//header, then the IFD, then the values too big to sit inline
-	const uint32_t header_size = 8;
-	uint32_t ifd_size = 2 + (uint32_t)entries.size() * 12 + 4;
-	uint32_t data_offset = header_size + ifd_size;
-
-	std::vector<uint8_t> ifd;
-	std::vector<uint8_t> data;
-	uint16_t entry_count = (uint16_t)entries.size();
-	dcp_append(ifd, &entry_count, sizeof(entry_count));
-
-	for(uint32_t i = 0; i < entries.size(); ++i)
-	{
-		const DcpEntry& e = entries[i];
-		dcp_append(ifd, &e.tag, sizeof(e.tag));
-		dcp_append(ifd, &e.type, sizeof(e.type));
-		dcp_append(ifd, &e.count, sizeof(e.count));
-
-		if(e.data.size() <= 4)
-		{
-			uint8_t inline_value[4] = {0, 0, 0, 0};
-			memcpy(inline_value, e.data.data(), e.data.size());
-			dcp_append(ifd, inline_value, 4);
-		}
-		else
-		{
-			uint32_t offset = data_offset + (uint32_t)data.size();
-			dcp_append(ifd, &offset, sizeof(offset));
-			dcp_append(data, e.data.data(), e.data.size());
-			if(data.size() & 1) data.push_back(0); //values start on even offsets
-		}
-	}
-	uint32_t next_ifd = 0;
-	dcp_append(ifd, &next_ifd, sizeof(next_ifd));
-
-	std::ofstream file(path, std::ios::binary);
-	if(!file)
-	{
-		std::cout << "ERROR::DCP::OPEN_FAILED\n" << path << std::endl;
-		return false;
-	}
-
-	const uint16_t byte_order = 0x4949;
-	const uint16_t magic = 0x4352; //not 42, this is what marks the file as a profile
-	const uint32_t ifd_offset = header_size;
-	file.write((const char*)&byte_order, sizeof(byte_order));
-	file.write((const char*)&magic, sizeof(magic));
-	file.write((const char*)&ifd_offset, sizeof(ifd_offset));
-	file.write((const char*)ifd.data(), ifd.size());
-	file.write((const char*)data.data(), data.size());
-	return file.good();
-}
-
-//The profile for the analytic paper curve, the one the app previews.
-static bool write_paper_dcp(const std::string& path, float dmax)
-{
-	return write_dcp(path, paper_profile_name(dmax), paper_tone_curve(dmax * log10_to_ln));
-}
-
-//One profile per stock in data_dir that has a green density curve. They bind to every
-//RA5 DNG like the D-max profile, so a print stock is picked in Lightroom, not here.
-static void write_stock_dcps(const std::string& data_dir, const std::string& out_dir)
-{
-	std::error_code error;
-	for(const auto& entry : std::filesystem::directory_iterator(data_dir, error))
-	{
-		if(!entry.is_directory() || !std::filesystem::exists(entry.path() / "density_curve_g.csv")) continue;
-
-		PaperStock stock;
-		if(!load_paper_stock(entry.path(), stock))
-		{
-			std::cout << "ERROR::DCP::STOCK_LOAD_FAILED\n" << entry.path().string() << std::endl;
-			continue;
-		}
-		std::vector<float> curve = sample_tone_curve([&stock](float log_in) { return stock_curve(stock, log_in); });
-		write_dcp(out_dir + "/" + stock.name + ".dcp", stock.name, curve);
-	}
-	if(error) std::cout << "ERROR::DCP::STOCK_DIR\n" << data_dir << std::endl;
-}
+//The positive as a linear DNG, with the paper's profile embedded so the print travels with
+//the file.
 
 //Bit writer for the entropy coded segment, MSB first. Any 0xff byte is followed by a
 //stuffed 0x00 so the reader does not take it for a marker.
-static void ljpeg_put_bits(std::vector<uint8_t>& out, uint32_t& buffer, int& count, uint32_t bits, int size)
+void ljpeg_put_bits(std::vector<uint8_t>& out, uint32_t& buffer, int& count, uint32_t bits, int size)
 {
 	buffer = (buffer << size) | (bits & ((1u << size) - 1u));
 	count += size;
@@ -403,7 +26,7 @@ static void ljpeg_put_bits(std::vector<uint8_t>& out, uint32_t& buffer, int& cou
 	}
 }
 
-static void ljpeg_put_u16(std::vector<uint8_t>& out, uint32_t value)
+void ljpeg_put_u16(std::vector<uint8_t>& out, uint32_t value)
 {
 	out.push_back((uint8_t)(value >> 8));
 	out.push_back((uint8_t)(value & 0xff));
@@ -414,7 +37,7 @@ static void ljpeg_put_u16(std::vector<uint8_t>& out, uint32_t value)
 //does not wrap differences at 16 bits, writes extra bits for ssss 16 where the spec writes
 //none, and does not limit codes to 16 bits, so full range data comes out corrupt.
 //Returns empty when the image does not fit the 16-bit frame header.
-static std::vector<uint8_t> ljpeg_encode(const uint16_t* samples, uint32_t width, uint32_t height,
+std::vector<uint8_t> ljpeg_encode(const uint16_t* samples, uint32_t width, uint32_t height,
 	uint32_t components)
 {
 	std::vector<uint8_t> out;
@@ -582,37 +205,92 @@ static std::vector<uint8_t> ljpeg_encode(const uint16_t* samples, uint32_t width
 	return out;
 }
 
-//Writes the scene-linear positive as a 16-bit linear DNG. BaselineExposure is fixed, not
-//fitted to the image: the shoulder lr_shoulder_inv undoes moves with it, so it has to be
-//the one the table was measured at. Three stops, plus the stop the scale carries for the
-//0.18 -> 0.09 mid grey difference, clips the file at 16.0 linear, 6.47 stops over mid
-//grey. The paper curve is within 0.003 density of its white by then.
-static bool write_linear_dng(const std::string& path, const std::vector<glm::vec3>& positive,
-    uint32_t width, uint32_t height, float dmax)
-{
-	double baseline_exposure = 3.0;
-	const float scale = 0.0625f;
 
-	std::vector<uint16_t> samples;
-	samples.resize(positive.size() * 3);
-	for(uint32_t i = 0; i < positive.size(); ++i)
+//Writes a profile's tags into the DNG, through the same values a DCP is written from.
+bool embed_profile(tinydngwriter::DNGImage& image, const std::vector<ProfileTag>& profile)
+{
+	bool ok = true;
+	for(const ProfileTag& t : profile)
 	{
-		glm::vec3 color = glm::clamp(positive[i] * scale, 0.0f, 1.0f) * 65535.0f + 0.5f;
-		samples[i * 3 + 0] = (uint16_t)color.r;
-		samples[i * 3 + 1] = (uint16_t)color.g;
-		samples[i * 3 + 2] = (uint16_t)color.b;
+		std::vector<double> values = t.values;
+		if(t.type == 2) ok = image.SetTagString(t.tag, t.text.c_str()) && ok;
+		else if(t.type == 3)
+		{
+			std::vector<unsigned short> shorts(values.begin(), values.end());
+			ok = image.SetTagShort(t.tag, shorts.data(), (unsigned int)shorts.size()) && ok;
+		}
+		else if(t.type == 4)
+		{
+			std::vector<unsigned int> longs(values.begin(), values.end());
+			ok = image.SetTagLong(t.tag, longs.data(), (unsigned int)longs.size()) && ok;
+		}
+		else if(t.type == 10) ok = image.SetTagSrational(t.tag, values.data(), (unsigned int)values.size()) && ok;
+		else if(t.type == 11)
+		{
+			std::vector<float> floats(values.begin(), values.end());
+			ok = image.SetTagFloat(t.tag, floats.data(), (unsigned int)floats.size()) && ok;
+		}
+		else ok = false;
+	}
+	return ok;
+}
+
+//BaselineExposure is fixed rather than fitted to the image: the profile's tone curve undoes
+//Lightroom's highlight shoulder, which was measured at +3. Three stops plus the one the scale
+//carries (Lightroom's mid grey is 0.09 against our 0.18) clip the file at 16.0 linear, 6.47
+//stops over mid grey.
+const double dng_baseline_exposure = 3.0;
+const float dng_scale = 1.0f / 16.0f;
+
+//The negative inverted to the DNG's samples, the positive at dng_scale, RGB interleaved. Each
+//channel of the inversion only reads its own, and the scan is 16 bit, so it's a table per
+//channel of every possible input, filled by invert itself, then a lookup per sample.
+std::vector<uint16_t> positive_samples(const Image& image, const InvertSettings& settings)
+{
+	std::vector<glm::u16vec3> table(65536);
+	for(uint32_t v = 0; v < 65536; ++v)
+	{
+		//as the GPU reads it, 16 bit normalised
+		glm::vec3 positive = invert(glm::vec3((float)v / 65535.0f), settings);
+		table[v] = glm::u16vec3(glm::clamp(positive * dng_scale, 0.0f, 1.0f) * 65535.0f + 0.5f);
+	}
+
+	size_t count = (size_t)image.width * image.height;
+	std::vector<uint16_t> samples(count * 3);
+	for(size_t i = 0; i < count; ++i)
+	{
+		//B&W is grey in all three, through each channel's own base
+		const uint16_t* p = &image.pixels[i * image.channels];
+		for(uint32_t c = 0; c < 3; ++c)
+			samples[i * 3 + c] = table[p[image.channels == 3 ? c : 0]][c];
+	}
+	return samples;
+}
+
+//The profile's matrices declare the channels linear ProPhoto (see profile.hpp), and the
+//neutral is (1, 1, 1) so grey stays grey. White balance in Lightroom is then plain channel
+//gains, a filter pack, like Temp and Tint here.
+bool write_dng(const std::string& path, const std::vector<uint16_t>& samples, uint32_t width, uint32_t height,
+	const std::vector<ProfileTag>& profile)
+{
+	double baseline_exposure = dng_baseline_exposure;
+
+	//one strip, one JPEG frame
+	std::vector<uint8_t> encoded = ljpeg_encode(samples.data(), width, height, 3);
+	if(encoded.empty())
+	{
+		printf("Failed to compress %s (%ux%u)\n", path.c_str(), width, height);
+		return false;
 	}
 
 	tinydngwriter::DNGImage image;
 	image.SetBigEndian(false);
-
 	image.SetDNGVersion(1, 4, 0, 0);
 	unsigned char backward_version[4] = {1, 1, 0, 0};
 	image.SetTagByte(tinydngwriter::TIFFTAG_DNG_BACKWARD_VERSION, backward_version, 4);
-	image.SetUniqueCameraModel("RA5"); //load bearing, the file will not load without it
 	image.SetSoftware("RA5");
 
-	image.SetSubfileType(false, false, false); //NewSubfileType = 0, full resolution image
+	image.SetSubfileType(false, false, false); //full resolution image
 	image.SetImageWidth(width);
 	image.SetImageLength(height);
 	image.SetRowsPerStrip(height);
@@ -629,64 +307,244 @@ static bool write_linear_dng(const std::string& path, const std::vector<glm::vec
 
 	const unsigned short bits_per_sample[3] = {16, 16, 16};
 	image.SetBitsPerSample(3, bits_per_sample);
-
 	const unsigned short sample_format[3] = {tinydngwriter::SAMPLEFORMAT_UINT,
 		tinydngwriter::SAMPLEFORMAT_UINT, tinydngwriter::SAMPLEFORMAT_UINT};
 	image.SetSampleFormat(3, sample_format);
-
 	const unsigned short black_level[3] = {0, 0, 0};
 	image.SetBlackLevel(3, black_level);
 	const double white_level[3] = {65535.0, 65535.0, 65535.0};
 	image.SetWhiteLevelRational(3, white_level);
 
-	double color_matrix[9];
-	profile_color_matrix(color_matrix);
-
-	bool ok = image.SetColorMatrix1(3, color_matrix);
-	image.SetCalibrationIlluminant1(21); //D65
-
+	//the profile carries UniqueCameraModel, the file won't load without it
+	bool ok = embed_profile(image, profile);
+	ok = image.SetTagString(50934, find_tag(profile, 50936)->text.c_str()) && ok; //AsShotProfileName
 	const double identity[9] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
 	ok = image.SetCameraCalibration1(3, identity) && ok;
 	const double analog_balance[3] = {1.0, 1.0, 1.0};
 	ok = image.SetAnalogBalance(3, analog_balance) && ok;
-
-	//the balance is already baked in, a negative scan has no reference neutral to record
+	//the balance is baked in, a negative scan has no reference neutral to record
 	const double as_shot_neutral[3] = {1.0, 1.0, 1.0};
 	ok = image.SetAsShotNeutral(3, as_shot_neutral) && ok;
 	ok = image.SetTagSrational(tinydngwriter::TIFFTAG_BASELINE_EXPOSURE, &baseline_exposure, 1) && ok;
 
-	//embedded, so the look travels with the file instead of needing the dcp installed on
-	//every machine. the two names bind to each other and have to stay identical
-	std::vector<float> curve = paper_tone_curve(dmax * log10_to_ln);
-	std::string name = paper_profile_name(dmax);
-	ok = image.SetTagString(tinydngwriter::TIFFTAG_PROFILE_NAME, name.c_str()) && ok;
-	ok = image.SetTagString(tinydngwriter::TIFFTAG_AS_SHOT_PROFILE_NAME, name.c_str()) && ok;
-	ok = image.SetTagFloat(tinydngwriter::TIFFTAG_PROFILE_TONE_CURVE,
-		curve.data(), (unsigned int)curve.size()) && ok;
+	//tells raw readers the data needs no more noise reduction, 1 being the full amount
+	double noise_reduction_applied = 1.0;
+	ok = image.SetTagRational(50935, &noise_reduction_applied, 1) && ok; //NoiseReductionApplied
 
-	//one strip, one JPEG frame
-	std::vector<uint8_t> encoded = ljpeg_encode(samples.data(), width, height, 3);
-	if(encoded.empty())
-	{
-		std::cout << "ERROR::DNG::COMPRESS_FAILED\n" << width << "x" << height << std::endl;
-		return false;
-	}
-	image.SetImageData(encoded.data(), encoded.size());
-
+	//develop settings Lightroom reads on import: noise reduction off, so the film's grain comes
+	//through as scanned
+	//without a ProcessVersion Lightroom reads them as the 2003 process and flags them legacy;
+	//15.4 is Process Version 6, the current one
+	std::string xmp =
+		"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
+		"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+		"<rdf:Description rdf:about=\"\" xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\""
+		" crs:ProcessVersion=\"15.4\" crs:HasSettings=\"True\" crs:LuminanceSmoothing=\"0\" crs:ColorNoiseReduction=\"0\"/>"
+		"</rdf:RDF></x:xmpmeta>";
+	ok = image.SetTagByte(700, (unsigned char*)xmp.data(), (unsigned int)xmp.size()) && ok; //XMP
+	ok = image.SetImageData(encoded.data(), encoded.size()) && ok;
 	if(!ok)
 	{
-		std::cout << "ERROR::DNG::TAG_FAILED\n" << image.Error() << std::endl;
+		printf("Failed to tag %s: %s\n", path.c_str(), image.Error().c_str());
 		return false;
 	}
 
 	tinydngwriter::DNGWriter writer(false);
-	writer.AddImage(&image); //retains the pointer, image must outlive the write
-
+	writer.AddImage(&image); //keeps the pointer, image has to outlive the write
 	std::string err;
 	if(!writer.WriteToFile(path.c_str(), &err))
 	{
-		std::cout << "ERROR::DNG::WRITE_FAILED\n" << err << std::endl;
+		printf("Failed to write %s: %s\n", path.c_str(), err.c_str());
 		return false;
 	}
 	return true;
+}
+
+//./output/<the input's roll>/<the input's name>.dng, making the roll's folder
+std::string export_path(const std::string& input)
+{
+	std::filesystem::path in(input);
+	std::filesystem::path folder = std::filesystem::path("./output") / in.parent_path().filename();
+	std::filesystem::create_directories(folder);
+	return (folder / (in.stem().string() + ".dng")).string();
+}
+
+//The negative inverted at settings and printed through paper, written under input's name in
+//./output. ra5 is the settings RA5's paper was last baked at, so the profile matches the
+//preview. No GL, so it can run on any thread.
+bool export_dng(const Image& negative, const std::string& input, const InvertSettings& settings, const Paper& paper,
+	const RA5Settings& ra5)
+{
+	PaperModel model;
+	if(negative.pixels.empty() || !load_paper(paper, ra5, model)) return false;
+	return write_dng(export_path(input), positive_samples(negative, settings), negative.width, negative.height,
+		build_profile(paper, ra5, model));
+}
+
+//Every file of a roll exported in the background at the settings, paper and RA5 settings it started
+//with, so the sliders can move on meanwhile. Each worker decodes, inverts and writes a whole
+//frame, no GL. One per core but one, left for the UI: a decode is single threaded, so this is
+//what keeps them all busy. A 16 MP scan peaks around 350 MB in flight.
+uint32_t roll_workers()
+{
+	//0 when it can't tell
+	return std::max(2u, std::thread::hardware_concurrency()) - 1;
+}
+
+struct RollExport
+{
+	std::atomic<int32_t> next{0}; //the next file a worker takes, past the end once stopped
+	std::atomic<int32_t> done{0};
+	int32_t total = 0;
+	std::vector<std::thread> workers;
+};
+
+//Does nothing if one is already running.
+void start_roll_export(RollExport& roll, const std::vector<std::string>& paths, const InvertSettings& settings,
+	const Paper& paper, const RA5Settings& ra5)
+{
+	PaperModel model;
+	if(!roll.workers.empty() || !load_paper(paper, ra5, model)) return;
+	//every frame carries the same profile, built once
+	auto profile = std::make_shared<const std::vector<ProfileTag>>(build_profile(paper, ra5, model));
+	roll.next = 0;
+	roll.done = 0;
+	roll.total = (int32_t)paths.size();
+	uint32_t workers = std::min(roll_workers(), (uint32_t)paths.size());
+	for(uint32_t w = 0; w < workers; ++w)
+	{
+		roll.workers.emplace_back([&roll, paths, settings, profile]()
+		{
+			for(int32_t i = roll.next++; i < (int32_t)paths.size(); i = roll.next++)
+			{
+				Image negative = load_raw(paths[i]);
+				if(!negative.pixels.empty())
+					write_dng(export_path(paths[i]), positive_samples(negative, settings), negative.width, negative.height, *profile);
+				++roll.done;
+			}
+		});
+	}
+}
+
+bool roll_running(const RollExport& roll)
+{
+	return !roll.workers.empty();
+}
+
+//Joins the workers once every frame is written, call each frame.
+void finish_roll_export(RollExport& roll)
+{
+	if(!roll.workers.empty() && roll.done == roll.total)
+	{
+		for(std::thread& worker : roll.workers) worker.join();
+		roll.workers.clear();
+	}
+}
+
+//Lets the frames underway finish, takes no more.
+void stop_roll_export(RollExport& roll)
+{
+	roll.next = roll.total;
+	for(std::thread& worker : roll.workers) worker.join();
+	roll.workers.clear();
+}
+
+//Writes a profile as a standalone DCP: a TIFF with magic 0x4352 and no image, the same tags
+//the DNG embeds, the same encodings. Rationals go through the DNG writer's own conversion so
+//the two carry identical values.
+bool write_dcp(const std::string& path, const std::vector<ProfileTag>& profile)
+{
+	struct Entry
+	{
+		uint16_t tag;
+		uint16_t type;
+		uint32_t count;
+		std::vector<uint8_t> data;
+	};
+	auto append = [](std::vector<uint8_t>& out, const void* src, size_t size)
+	{
+		const uint8_t* bytes = (const uint8_t*)src;
+		out.insert(out.end(), bytes, bytes + size);
+	};
+
+	std::vector<Entry> entries;
+	for(const ProfileTag& t : profile)
+	{
+		Entry e = {t.tag, t.type, (uint32_t)t.values.size(), {}};
+		if(t.type == 2)
+		{
+			e.count = (uint32_t)t.text.size() + 1;
+			append(e.data, t.text.c_str(), t.text.size() + 1);
+		}
+		for(double v : t.values)
+		{
+			if(t.type == 3) { uint16_t x = (uint16_t)v; append(e.data, &x, sizeof(x)); }
+			else if(t.type == 4) { uint32_t x = (uint32_t)v; append(e.data, &x, sizeof(x)); }
+			else if(t.type == 11) { float x = (float)v; append(e.data, &x, sizeof(x)); }
+			else if(t.type == 10)
+			{
+				double numerator, denominator;
+				if(tinydngwriter::DoubleToRational(v, &numerator, &denominator) != 0) return false;
+				int32_t x[2] = {(int32_t)numerator, (int32_t)denominator};
+				append(e.data, x, sizeof(x));
+			}
+		}
+		entries.push_back(e);
+	}
+	std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.tag < b.tag; });
+
+	//header, then the IFD, then the values too big to sit inline
+	const uint32_t header_size = 8;
+	uint32_t data_offset = header_size + 2 + (uint32_t)entries.size() * 12 + 4;
+	std::vector<uint8_t> ifd, data;
+	uint16_t entry_count = (uint16_t)entries.size();
+	append(ifd, &entry_count, sizeof(entry_count));
+	for(const Entry& e : entries)
+	{
+		append(ifd, &e.tag, sizeof(e.tag));
+		append(ifd, &e.type, sizeof(e.type));
+		append(ifd, &e.count, sizeof(e.count));
+		if(e.data.size() <= 4)
+		{
+			uint8_t inline_value[4] = {0, 0, 0, 0};
+			memcpy(inline_value, e.data.data(), e.data.size());
+			append(ifd, inline_value, 4);
+		}
+		else
+		{
+			uint32_t offset = data_offset + (uint32_t)data.size();
+			append(ifd, &offset, sizeof(offset));
+			append(data, e.data.data(), e.data.size());
+			if(data.size() & 1) data.push_back(0); //values start on even offsets
+		}
+	}
+	uint32_t next_ifd = 0;
+	append(ifd, &next_ifd, sizeof(next_ifd));
+
+	std::ofstream file(path, std::ios::binary);
+	if(!file)
+	{
+		printf("Failed to write %s\n", path.c_str());
+		return false;
+	}
+	const uint16_t byte_order = 0x4949; //little endian
+	const uint16_t magic = 0x4352; //not 42, this is what marks the file as a profile
+	file.write((const char*)&byte_order, sizeof(byte_order));
+	file.write((const char*)&magic, sizeof(magic));
+	file.write((const char*)&header_size, sizeof(header_size));
+	file.write((const char*)ifd.data(), ifd.size());
+	file.write((const char*)data.data(), data.size());
+	return file.good();
+}
+
+//Every paper's DCP into ./output, named as the profile, RA5's at the settings last baked.
+//Imported into Lightroom, any exported DNG can switch between them.
+void write_profiles(const RA5Settings& ra5)
+{
+	for(const Paper& paper : papers)
+	{
+		PaperModel model;
+		if(!load_paper(paper, ra5, model)) continue;
+		write_dcp("./output/" + profile_name(paper, ra5) + ".dcp", build_profile(paper, ra5, model));
+	}
 }

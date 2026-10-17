@@ -154,6 +154,7 @@ class DNGImage {
   bool SetTagString(unsigned short tag, const char* values);
   bool SetTagByte(unsigned short tag, unsigned char* values, unsigned int num_values);
   bool SetTagShort(unsigned short tag, unsigned short* values, unsigned int num_values);
+  bool SetTagLong(unsigned short tag, const unsigned int* values, unsigned int num_values);
   bool SetTagFloat(unsigned short tag, const float* values, unsigned int num_values);
   bool SetTagRational(unsigned short tag, double* values, unsigned int num_values);
   bool SetTagSrational(unsigned short tag, double* values, unsigned int num_values);
@@ -1407,6 +1408,14 @@ bool DNGImage::SetTagByte(unsigned short tag, unsigned char* values, unsigned in
 bool DNGImage::SetTagShort(unsigned short tag, unsigned short* values, unsigned int num_values)
 {
     bool ret = WriteTIFFTag(static_cast<unsigned short>(tag), TIFF_SHORT, num_values,
+        reinterpret_cast<const unsigned char*>(values), &ifd_tags_, &data_os_);
+
+    return ret;
+}
+
+bool DNGImage::SetTagLong(unsigned short tag, const unsigned int* values, unsigned int num_values)
+{
+    bool ret = WriteTIFFTag(static_cast<unsigned short>(tag), TIFF_LONG, num_values,
         reinterpret_cast<const unsigned char*>(values), &ifd_tags_, &data_os_);
 
     return ret;
