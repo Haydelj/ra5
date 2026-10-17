@@ -19,7 +19,10 @@ const static glm::dvec2 profile_white_xy = glm::dvec2(0.332456, 0.347454);
 //white now reads as profile_white_xy, and when Lightroom adapts that white to D50 with
 //the same linear Bradford the two adaptations cancel. The render is unchanged, only the
 //temp/tint readout moves.
-static void profile_color_matrix(double out[9])
+//The camera's channels are the print's layers, layers_to_rec2020 the colour each stands
+//for (dye_primaries in stock_lut.hpp). Its columns sum to white, so camera (1,1,1) is
+//still D65 and the adaptation above holds.
+static void profile_color_matrix(double out[9], const glm::mat3& layers_to_rec2020)
 {
 	const glm::dmat3 bradford = glm::transpose(glm::dmat3(
 		0.8951, 0.2664, -0.1614,
@@ -28,7 +31,7 @@ static void profile_color_matrix(double out[9])
 	));
 
 	//the white the matrix actually maps to (1,1,1), rather than a nominal D65
-	glm::dmat3 to_camera = glm::dmat3(xyz_to_rec2020);
+	glm::dmat3 to_camera = glm::inverse(glm::dmat3(layers_to_rec2020)) * glm::dmat3(xyz_to_rec2020);
 	glm::dvec3 d65 = glm::inverse(to_camera) * glm::dvec3(1.0);
 	d65 /= d65.y;
 

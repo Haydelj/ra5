@@ -156,6 +156,7 @@
     <ClInclude Include="shader.hpp" />
     <ClInclude Include="stb_image.h" />
     <ClInclude Include="stdafx.hpp" />
+    <ClInclude Include="stock_lut.hpp" />
     <ClInclude Include="tiny_dng_loader.h" />
     <ClInclude Include="tiny_dng_writer.h" />
   </ItemGroup>

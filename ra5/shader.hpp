@@ -77,6 +77,13 @@ void set_uniform(const ShaderProgram& program, const char* name, const glm::vec3
 	glUniform3f(location, v.x, v.y, v.z);
 }
 
+void set_uniform(const ShaderProgram& program, const char* name, const glm::mat3& v)
+{
+	int location = glGetUniformLocation(program.shader_program, name);
+	glUseProgram(program.shader_program);
+	glUniformMatrix3fv(location, 1, GL_FALSE, &v[0][0]); //glm is column major, as GLSL
+}
+
 void set_uniform(const ShaderProgram& program, const char* name, const int32_t v)
 {
 	int location = glGetUniformLocation(program.shader_program, name);
@@ -140,6 +147,32 @@ struct Texture
 
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, width, height, 0, GL_RGB, GL_FLOAT, data);
 		glGenerateMipmap(GL_TEXTURE_2D);
+	}
+};
+
+//A lookup table, not an image: no mips to blur it, and clamped so the ends hold rather
+//than read a border colour.
+struct Texture3D
+{
+	uint32_t texture;
+	uint32_t size;
+
+	Texture3D(uint32_t size, const glm::vec3* data) : size(size)
+	{
+		glGenTextures(1, &texture);
+		glBindTexture(GL_TEXTURE_3D, texture);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexImage3D(GL_TEXTURE_3D, 0, GL_RGB32F, size, size, size, 0, GL_RGB, GL_FLOAT, data);
+	}
+
+	void update(const glm::vec3* data)
+	{
+		glBindTexture(GL_TEXTURE_3D, texture);
+		glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, size, size, size, GL_RGB, GL_FLOAT, data);
 	}
 };
 

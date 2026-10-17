@@ -92,5 +92,8 @@
     <ClInclude Include="dng.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="stock_lut.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

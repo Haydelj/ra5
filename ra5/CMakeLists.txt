@@ -17,6 +17,7 @@ set(Header_Files
     "shader.hpp"
     "stb_image.h"
     "stdafx.hpp"
+    "stock_lut.hpp"
     "tiny_dng_loader.h"
     "tiny_dng_writer.h"
 )
