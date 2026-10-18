@@ -19,15 +19,22 @@ int main()
     uint32_t tri = create_screen_tri();
 
     //every paper baked up front, switching is just a texture
+    //the RA5 Scans' settings, one per paper, and RA5 Paper's. The models are kept so a scan
+    //can rebake without reloading
+    ScanSettings scans[paper_count];
+    RA5Settings ra5;
+    PaperModel models[paper_count];
     uint32_t paper_luts[paper_count];
     for(int32_t i = 0; i < paper_count; ++i)
     {
-        PaperModel model;
-        if(!load_paper(papers[i], model)) return 1;
-        paper_luts[i] = upload_lut(bake_paper(model));
+        if(!load_paper(papers[i], scans[i], ra5, models[i])) return 1;
+        paper_luts[i] = upload_lut(bake_paper(models[i]));
     }
-    //the paper last picked for colour rolls and for B&W ones, by whether it's silver
+    //the paper last picked for colour rolls and for B&W ones
     int32_t papers_picked[2] = {first_paper(false), first_paper(true)};
+    bool show_paper = false;
+    //drawn faint behind the paper's dyes, the stock RA5 Paper's defaults were fitted to
+    Dyes endura_dyes = load_dyes("./data/paper/kodak_endura_premier");
 
     InvertSettings invert_settings;
     Texture negative;
@@ -74,15 +81,34 @@ int main()
         index = browse(roll.paths, index);
         index = pick_from_sheet(roll.thumbnails, index);
         edit_invert(invert_settings);
-        papers_picked[mono] = pick_paper(papers_picked[mono], mono);
+        papers_picked[mono] = pick_paper(papers_picked[mono], mono, show_paper);
         int32_t paper = papers_picked[mono];
+        if(show_paper) edit_paper(papers[paper], models[paper], ra5, scans[paper], endura_dyes, show_paper);
+        //the analytic papers rebaked as their settings move: RA5 Paper remade, about 100 ms a
+        //bake, a scan's model only taking the new curve, 20 to 30 ms
+        bool rebake = false;
+        if(papers[paper].ra5_paper)
+        {
+            rebake = !(ra5 == models[paper].ra5);
+            if(rebake) load_ra5_paper(ra5, models[paper]);
+        }
+        else if(!papers[paper].folder)
+        {
+            rebake = !(scans[paper] == models[paper].scan_curve);
+            models[paper].scan_curve = scans[paper];
+        }
+        if(rebake)
+        {
+            glDeleteTextures(1, &paper_luts[paper]);
+            paper_luts[paper] = upload_lut(bake_paper(models[paper]));
+        }
         finish_roll_export(roll_export);
         ExportClicks export_clicks = export_buttons(roll_export.done, roll_running(roll_export) ? roll_export.total : 0, roll.measured);
-        if(export_clicks.profiles) write_profiles();
-        if(export_clicks.roll) start_roll_export(roll_export, roll.paths, invert_settings, papers[paper]);
+        if(export_clicks.profiles) write_profiles(scans, ra5);
+        if(export_clicks.roll) start_roll_export(roll_export, roll.paths, invert_settings, papers[paper], scans[paper], ra5);
 
         if(export_clicks.frame && loaded >= 0 && roll.measured)
-            export_dng(current.get(), roll.paths[loaded], invert_settings, papers[paper]);
+            export_dng(current.get(), roll.paths[loaded], invert_settings, papers[paper], scans[paper], ra5);
 
         set_invert(display, invert_settings);
         print_thumbnails(roll.sheet, roll.thumbnails, display, tri, paper_luts[paper]);

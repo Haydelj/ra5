@@ -369,11 +369,12 @@ std::string export_path(const std::string& input)
 }
 
 //The negative inverted at settings and printed through paper, written under input's name in
-//./output. No GL, so it can run on any thread.
-bool export_dng(const Image& negative, const std::string& input, const InvertSettings& settings, const Paper& paper)
+//./output, RA5 Scan at scan and RA5 Paper at ra5. No GL, so it can run on any thread.
+bool export_dng(const Image& negative, const std::string& input, const InvertSettings& settings, const Paper& paper,
+	const ScanSettings& scan, const RA5Settings& ra5)
 {
 	PaperModel model;
-	if(negative.pixels.empty() || !load_paper(paper, model)) return false;
+	if(negative.pixels.empty() || !load_paper(paper, scan, ra5, model)) return false;
 	return write_dng(export_path(input), positive_samples(negative, settings), negative.width, negative.height,
 		build_profile(paper, model));
 }
@@ -398,10 +399,10 @@ struct RollExport
 
 //Does nothing if one is already running.
 void start_roll_export(RollExport& roll, const std::vector<std::string>& paths, const InvertSettings& settings,
-	const Paper& paper)
+	const Paper& paper, const ScanSettings& scan, const RA5Settings& ra5)
 {
 	PaperModel model;
-	if(!roll.workers.empty() || !load_paper(paper, model)) return;
+	if(!roll.workers.empty() || !load_paper(paper, scan, ra5, model)) return;
 	//every frame carries the same profile, built once
 	auto profile = std::make_shared<const std::vector<ProfileTag>>(build_profile(paper, model));
 	roll.next = 0;
@@ -534,14 +535,15 @@ bool write_dcp(const std::string& path, const std::vector<ProfileTag>& profile)
 	return file.good();
 }
 
-//Every paper's DCP into ./output, named as the profile. Imported into Lightroom, any exported
-//DNG can switch between them.
-void write_profiles()
+//Every paper's DCP into ./output, named as the profile, the RA5 Scans' at scans (one per paper),
+//RA5 Paper's at ra5. Imported into Lightroom, any exported DNG can switch between them.
+void write_profiles(const ScanSettings* scans, const RA5Settings& ra5)
 {
-	for(const Paper& paper : papers)
+	for(int32_t i = 0; i < paper_count; ++i)
 	{
+		const Paper& paper = papers[i];
 		PaperModel model;
-		if(!load_paper(paper, model)) continue;
-		write_dcp("./output/" + profile_name(paper) + ".dcp", build_profile(paper, model));
+		if(!load_paper(paper, scans[i], ra5, model)) continue;
+		write_dcp("./output/" + profile_name(paper, model) + ".dcp", build_profile(paper, model));
 	}
 }

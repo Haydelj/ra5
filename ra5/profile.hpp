@@ -103,10 +103,21 @@ const double xyz_to_prophoto[9] =
 	 0.0000000,  0.0000000,  1.2118128,
 };
 
-//"RA5 Kodak Endura Premier". The DCP's file name too, so no slashes.
-std::string profile_name(const Paper& paper)
+//"RA5 Kodak Endura Premier", or for the RA5 Scans and RA5 Paper, already RA5's, their settings,
+//so different curves never share a name. The DCP's file name too, so no slashes.
+std::string profile_name(const Paper& paper, const PaperModel& model)
 {
-	return std::string("RA5 ") + paper.name;
+	char buffer[128];
+	if(model.scan_bw)
+		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f)", paper.name, model.scan_curve.dmax);
+	else if(model.scan)
+		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, saturation %.2f)", paper.name,
+			model.scan_curve.dmax, model.scan_curve.saturation);
+	else if(model.ra5_paper)
+		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, %.0f %.0f nm, slope %.0f)", paper.name,
+			model.ra5.dmax, model.ra5.crossover.x, model.ra5.crossover.y, model.ra5.slope);
+	else snprintf(buffer, sizeof(buffer), "RA5 %s", paper.name);
+	return buffer;
 }
 
 //The paper's grey scale as a ProfileToneCurve, a flat list of (x, y) pairs. The curve sees
@@ -290,10 +301,13 @@ std::vector<ProfileTag> build_profile(const Paper& paper, const PaperModel& mode
 	std::vector<float> curve = tone_curve(model);
 	std::vector<float> look = look_table(model, curve);
 	return {
-		{50708, 2, "RA5", {}}, //UniqueCameraModel, what binds the profile to our DNGs
+		//UniqueCameraModel, what binds the profile to our DNGs. The B&W papers' own, so Lightroom
+		//offers them only on B&W rolls' DNGs (which carry it from their embedded profile) and the
+		//colour papers only on colour ones
+		{50708, 2, paper.bw ? "RA5 B&W" : "RA5", {}},
 		{50721, 10, "", std::vector<double>(xyz_to_prophoto, xyz_to_prophoto + 9)}, //ColorMatrix1
 		{50778, 3, "", {23}}, //CalibrationIlluminant1, D50 so nothing is adapted
-		{50936, 2, profile_name(paper), {}}, //ProfileName
+		{50936, 2, profile_name(paper, model), {}}, //ProfileName
 		{50940, 11, "", std::vector<double>(curve.begin(), curve.end())}, //ProfileToneCurve
 		{50941, 4, "", {0}}, //ProfileEmbedPolicy, allow copying
 		{50964, 10, "", std::vector<double>(prophoto_to_xyz, prophoto_to_xyz + 9)}, //ForwardMatrix1
