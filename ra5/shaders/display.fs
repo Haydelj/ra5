@@ -11,7 +11,6 @@ uniform float lut_size;
 //the inversion, set from invert.hpp, see there
 uniform float film_gamma;
 uniform float exposure; //stops
-uniform float contrast; //log2 of the gamma multiplier
 uniform float temp;
 uniform float tint;
 uniform vec3 grey; //the scan at mid grey, the roll's
@@ -26,10 +25,7 @@ vec3 invert(vec3 color)
 	vec3 negative = max(color, 1.0e-6) / grey;
 	//scene linear, 0.18 at grey, at the film's gamma
 	vec3 positive = 0.18 * pow(negative, vec3(-1.0 / film_gamma));
-	//exposure comes first so contrast pivots on mid grey as exposed, and its stops are scaled
-	//by the contrast
-	positive = positive / 0.18 * exp2(exposure);
-	positive = 0.18 * pow(positive, vec3(exp2(contrast)));
+	positive *= exp2(exposure);
 
 	//gains on the scene-linear positive. temp moves red and blue half a stop each way per
 	//unit, tint green half a stop

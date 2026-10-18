@@ -24,25 +24,22 @@ float default_film_gamma(bool bw)
 //far too bright, so it's 4 stops of the positive down from that at a colour film's gamma
 const glm::vec3 default_grey(exp2f(-4.0f * colour_film_gamma));
 
-//the film's gamma, the positive's exposure in stops, contrast doubles or halves the gamma at
-//the ends, temp warms (red up, blue down), tint goes magenta (green down). Exposure and the
-//gains reach the paper as print time and filtration
+//the film's gamma (the contrast control too), the positive's exposure in stops, temp warms
+//(red up, blue down), tint goes magenta (green down). Exposure and the gains reach the paper
+//as print time and filtration
 struct PrintSettings
 {
 	float film_gamma = colour_film_gamma;
 	float exposure = 0.0f;
-	float contrast = 0.0f;
 	float temp = 0.0f;
 	float tint = 0.0f;
 	glm::vec3 grey = default_grey; //the roll's, measured, not a slider
 };
 
-//the scene linear positive, 0.18 at grey, adjusted. exposure comes first so contrast pivots
-//on mid grey as exposed, and its stops are scaled by the contrast
+//the scene linear positive, 0.18 at grey, adjusted
 glm::vec3 apply_settings(glm::vec3 linear, const PrintSettings& settings)
 {
-	linear = linear / 0.18f * exp2f(settings.exposure);
-	linear = 0.18f * glm::pow(linear, glm::vec3(exp2f(settings.contrast)));
+	linear *= exp2f(settings.exposure);
 	//gains on the scene linear positive. temp moves red and blue half a stop each way per
 	//unit, tint green half a stop
 	return linear * glm::exp2(0.5f * glm::vec3(settings.temp, -settings.tint, -settings.temp));
@@ -61,7 +58,6 @@ void set_invert(uint32_t program, const PrintSettings& settings)
 {
 	set_uniform(program, "film_gamma", settings.film_gamma);
 	set_uniform(program, "exposure", settings.exposure);
-	set_uniform(program, "contrast", settings.contrast);
 	set_uniform(program, "temp", settings.temp);
 	set_uniform(program, "tint", settings.tint);
 	set_uniform(program, "grey", settings.grey);

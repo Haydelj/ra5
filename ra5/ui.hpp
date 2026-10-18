@@ -46,7 +46,6 @@ void edit_invert(PrintSettings& settings, bool bw)
 	}
 	ImGui::SliderFloat("Film Gamma", &settings.film_gamma, 0.4f, 1.2f, "%.2f");
 	ImGui::SliderFloat("Exposure", &settings.exposure, -3.0f, 3.0f);
-	ImGui::SliderFloat("Contrast", &settings.contrast, -1.0f, 1.0f);
 	ImGui::SliderFloat("Temp", &settings.temp, -1.5f, 1.5f);
 	ImGui::SliderFloat("Tint", &settings.tint, -1.5f, 1.5f);
 	ImGui::End();
