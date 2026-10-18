@@ -57,7 +57,7 @@ const float d65_spd[spectral_count] = {
 
 //XYZ (D65) to linear Rec.2020, the working space the print is rendered in: wide enough that
 //the dyes' and primaries' colours stay positive through the per channel steps after them
-//(view_print, spread_density). display.fs takes it on to Rec.709
+//(view_print, render_primaries' saturation). display.fs takes it on to Rec.709
 const glm::mat3 xyz_to_rec2020 = glm::transpose(glm::mat3(
 	1.7166512f, -0.3556708f, -0.2533663f,
 	-0.6666844f, 1.6164812f, 0.0157685f,
@@ -425,23 +425,14 @@ glm::vec3 view_print(glm::vec3 print, float gain)
 	return out;
 }
 
-//An additive print's saturation, after its curves: each channel's density spread from a
-//neutral density (1 as printed, 0 that grey), so neutrals never move, held between paper white
-//and each channel's dmax.
-glm::vec3 spread_density(glm::vec3 density, float neutral, float saturation, glm::vec3 dmax)
-{
-	return glm::clamp(neutral + saturation * (density - neutral), glm::vec3(0.0f), dmax);
-}
-
-//Each channel's density to a transmittance driving its primary. Saturation spreads them from
-//the neutral of the same luminance through the primaries, each primary's luminance its weight,
-//so a colour keeps its lightness as with a digital edit.
+//Each channel's density to a transmittance driving its primary, then the saturation, in linear
+//Rec.2020 from the grey of the same luminance, so neutrals never move and a colour keeps its
+//lightness as with a digital edit.
 glm::vec3 render_primaries(const Inverter& inverter, glm::vec3 density)
 {
-	glm::vec3 weights = glm::transpose(inverter.primaries) * rec2020_luma;
-	float neutral = -log10f(glm::dot(weights, glm::pow(glm::vec3(10.0f), -density)));
-	density = spread_density(density, neutral, inverter.saturation, inverter.curves[curve_size - 1]);
-	return inverter.primaries * glm::pow(glm::vec3(10.0f), -density);
+	glm::vec3 rgb = inverter.primaries * glm::pow(glm::vec3(10.0f), -density);
+	float luma = glm::dot(rec2020_luma, rgb);
+	return glm::max(luma + inverter.saturation * (rgb - luma), 0.0f);
 }
 
 //The print of a negative, its transmittance relative to the roll's grey per Status M channel,
@@ -925,7 +916,7 @@ void build_ra5_mono(const RA5MonoSettings& settings, Inverter& out)
 enum class Source { folder, ra5_sub, ra5_add, ra5_mono };
 //Which rolls the picker offers a paper on, only to keep the list short: every paper prints any
 //negative, and Lightroom offers every profile on every DNG.
-enum class Rolls { colour, bw, both };
+enum class Rolls { colour, both };
 
 //The papers offered, in UI order, named with their maker as the profiles are. Folders under
 //data/paper_archive say why they aren't here in their info.txt; moving one into data/paper
@@ -948,8 +939,8 @@ const Paper papers[] = {
 	{"Fujifilm Crystal Archive Type II", Source::folder, "fujifilm_crystal_archive_typeii"},
 	{"Kodak 2383 (LAD)", Source::folder, "kodak_2383"},
 	{"Kodak 2393 (LAD)", Source::folder, "kodak_2393"},
-	{"Ilford Multigrade IV RC", Source::folder, "ilford_multigrade_iv_rc", Rolls::bw},
-	{"Kodak Polycontrast IV RC", Source::folder, "kodak_polycontrast_iv_rc", Rolls::bw},
+	{"Ilford Multigrade IV RC", Source::folder, "ilford_multigrade_iv_rc", Rolls::both},
+	{"Kodak Polycontrast IV RC", Source::folder, "kodak_polycontrast_iv_rc", Rolls::both},
 	{"Kodak Portra Endura", Source::folder, "kodak_portra_endura"},
 	{"Kodak Portra B&W", Source::folder, "kodak_portra_bw"},
 };
@@ -957,7 +948,7 @@ const int32_t paper_count = sizeof(papers) / sizeof(papers[0]);
 
 bool offered(const Paper& paper, bool bw)
 {
-	return paper.rolls == Rolls::both || (paper.rolls == Rolls::bw) == bw;
+	return paper.rolls == Rolls::both || !bw;
 }
 
 //The first paper for a B&W roll or a colour one.
