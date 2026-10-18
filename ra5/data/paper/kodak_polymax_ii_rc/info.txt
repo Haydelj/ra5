@@ -1,1 +1,2 @@
 Kodak professional polymax ii rc paper g-26 2005 (variable contrast, silver). Digitised from the PDF's vector paths. density_curve_*: F surface, Dektol 1:2 60 s 20 C, white light and Polymax filters #1, #3, #5+ (log lux-s, density); the curves are undashed, told apart by contrast. log_sensitivity_*: 2 s exposure, D 0.30, 0.70, 1.60 above D-min.
+Not offered in RA5: it prints like Polycontrast IV RC, a little worse. It loads as a silver paper, density_curve_white.csv.

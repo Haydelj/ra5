@@ -1,1 +1,2 @@
 e-4021 september 2009. log_sensitivity_{r,g,b} re-read from the vector paths of E-4021 (October 2003 revision, page 10): the earlier read had the wavelength axis wrong, putting green and blue 40 nm short of the sheet (peaks now 700, 547, 471 nm, as Endura Premier's).
+Not offered in RA5 (low contrast, portrait): it loads as a stock, an entry {"Kodak Portra Endura", "kodak_portra_endura"} in papers[] brings it back.

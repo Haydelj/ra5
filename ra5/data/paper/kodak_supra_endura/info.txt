@@ -1,0 +1,1 @@
+Kodak Supra Endura (high saturation). Characteristic curves only, no dyes or sensitivities. Not offered in RA5: it used to load with Endura Premier's dyes and sensitivities, a path taken out of load_stock; bringing it back means restoring that.

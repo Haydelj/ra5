@@ -104,7 +104,7 @@ void edit_paper(const Paper& paper, const PaperModel& model, RA5Settings& ra5, S
 	const Dyes& reference, bool& open)
 {
 	ImGui::Begin((std::string(paper.name) + "###paper").c_str(), &open);
-	if(paper.ra5_paper)
+	if(model.kind == PaperKind::ra5_paper)
 	{
 		if(ImGui::Button("Reset##ra5")) ra5 = RA5Settings();
 		ImGui::SliderFloat("D-max", &ra5.dmax, 1.5f, 3.0f, "%.2f");
@@ -116,11 +116,11 @@ void edit_paper(const Paper& paper, const PaperModel& model, RA5Settings& ra5, S
 		ra5.crossover = glm::round(ra5.crossover);
 		ra5.slope = roundf(ra5.slope);
 	}
-	else if(!paper.folder)
+	else if(model.kind == PaperKind::scan || model.kind == PaperKind::scan_bw)
 	{
 		if(ImGui::Button("Reset##scan")) scan = ScanSettings();
 		ImGui::SliderFloat("D-max", &scan.dmax, 1.5f, 3.0f, "%.2f");
-		if(!model.scan_bw) ImGui::SliderFloat("Saturation", &scan.saturation, 0.0f, 2.0f, "%.2f");
+		if(model.kind == PaperKind::scan) ImGui::SliderFloat("Saturation", &scan.saturation, 0.0f, 2.0f, "%.2f");
 		scan.saturation = roundf(scan.saturation * 100.0f) / 100.0f;
 		scan.dmax = roundf(scan.dmax * 100.0f) / 100.0f;
 	}
@@ -132,7 +132,7 @@ void edit_paper(const Paper& paper, const PaperModel& model, RA5Settings& ra5, S
 	const ImU32 colors[3] = {IM_COL32(60, 210, 230, 255), IM_COL32(225, 70, 200, 255), IM_COL32(235, 215, 60, 255)};
 	const ImU32 neutral = IM_COL32(220, 220, 220, 255);
 	//one image, no layers: the silver papers and the scans, whose channels share the curve
-	bool one_curve = model.silver || model.scan;
+	bool one_curve = model.kind != PaperKind::stock && model.kind != PaperKind::ra5_paper;
 
 	//each layer's density against scene stops from mid grey, shadows on the left
 	ImGui::SeparatorText("Transfer Curve");

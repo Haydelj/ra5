@@ -1,1 +1,2 @@
 Kodak ultra endura e4044 2010. dye_density_m and dye_density_y moved 19 and 20 nm shorter than the datasheet draws them: in E-4044 they peak at 567 and ~470 nm, against 548 and 443 to 448 nm for every other Endura, and moved back they match Endura Premier's and Portra Endura's shapes to rms 0.01 to 0.04 while cyan already lines up, so the graph is taken to be misdrawn.
+Not offered in RA5: its own cyan (631 nm, falling off past 660) printed its greys red-magenta, and with Endura Premier's dyes it printed as Premier.

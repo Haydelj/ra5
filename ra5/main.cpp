@@ -84,15 +84,16 @@ int main()
         papers_picked[mono] = pick_paper(papers_picked[mono], mono, show_paper);
         int32_t paper = papers_picked[mono];
         if(show_paper) edit_paper(papers[paper], models[paper], ra5, scans[paper], endura_dyes, show_paper);
-        //the analytic papers rebaked as their settings move: RA5 Paper remade, about 100 ms a
-        //bake, a scan's model only taking the new curve, 20 to 30 ms
+        //the analytic papers rebaked as their settings move: RA5 Paper remade, a scan's model
+        //only taking the new curve
         bool rebake = false;
-        if(papers[paper].ra5_paper)
+        PaperKind kind = models[paper].kind;
+        if(kind == PaperKind::ra5_paper)
         {
             rebake = !(ra5 == models[paper].ra5);
             if(rebake) load_ra5_paper(ra5, models[paper]);
         }
-        else if(!papers[paper].folder)
+        else if(kind == PaperKind::scan || kind == PaperKind::scan_bw)
         {
             rebake = !(scans[paper] == models[paper].scan_curve);
             models[paper].scan_curve = scans[paper];

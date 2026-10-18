@@ -108,12 +108,12 @@ const double xyz_to_prophoto[9] =
 std::string profile_name(const Paper& paper, const PaperModel& model)
 {
 	char buffer[128];
-	if(model.scan_bw)
+	if(model.kind == PaperKind::scan_bw)
 		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f)", paper.name, model.scan_curve.dmax);
-	else if(model.scan)
+	else if(model.kind == PaperKind::scan)
 		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, saturation %.2f)", paper.name,
 			model.scan_curve.dmax, model.scan_curve.saturation);
-	else if(model.ra5_paper)
+	else if(model.kind == PaperKind::ra5_paper)
 		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, %.0f %.0f nm, slope %.0f)", paper.name,
 			model.ra5.dmax, model.ra5.crossover.x, model.ra5.crossover.y, model.ra5.slope);
 	else snprintf(buffer, sizeof(buffer), "RA5 %s", paper.name);
@@ -128,7 +128,7 @@ std::string profile_name(const Paper& paper, const PaperModel& model)
 std::vector<float> tone_curve(const PaperModel& paper)
 {
 	const int32_t point_count = 256;
-	const glm::vec3 luma(0.2126f, 0.7152f, 0.0722f); //Rec.709
+	const glm::vec3& luma = rec709_luma;
 	std::vector<float> samples;
 	for(int32_t i = 0; i < point_count; ++i)
 	{

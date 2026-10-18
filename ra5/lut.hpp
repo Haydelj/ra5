@@ -75,6 +75,9 @@ const float lut_hi = 10.0f;
 //whatever it is, so only the positive's scale (the DNG, the sliders' stops) depends on it.
 const float film_gamma = 0.6f;
 
+//Rec.709's luminance weights, linear
+const glm::vec3 rec709_luma(0.2126f, 0.7152f, 0.0722f);
+
 //The enlarger's lamp, tungsten, CIE illuminant A as Planck at 2856 K. Only its shape
 //matters, the densities below are ratios against the bare lamp.
 float illuminant_a(float nm)
@@ -85,7 +88,7 @@ float illuminant_a(float nm)
 }
 
 //The papers offered, in UI order, each a folder under data/paper, named with their maker as
-//the profiles are. 2383 is cinema print film, viewed here under D65 like the paper, and only
+//the profiles are. Folders under data/paper not listed here say why in their info.txt. 2383 is cinema print film, viewed here under D65 like the paper, and only
 //offered printed to a lab's aim: anchored like paper it looks flat (CLAUDE.md).
 //lad, when set, is the density mid grey prints at, as a lab prints to its aim rather than a
 //paper's 18%. A cinema lab prints 2383 so the LAD patch reads about 1.0 (Status A 1.09 / 1.06 /
@@ -99,26 +102,17 @@ float illuminant_a(float nm)
 //contrast papers' white light, which their ISO range puts at grade 2. Portra B&W, a
 //chromogenic RA-4 paper, is read the same way through its Status A green curve, its dye image
 //taken as neutral. It's panchromatic, made for printing colour negatives in B&W, so it's
-//offered on colour rolls. Polymax II RC's and Panalure Select RC's data (their folders) load
-//the same way but aren't offered: Polymax prints like Polycontrast, a little worse, and
-//Panalure didn't print as nicely.
+//offered on colour rolls.
 //bw papers print B&W rolls, the others colour ones.
-//sensitivity, for a one-layer paper, is its log10 sensitivity's file in its folder, which it's
-//exposed through (status_m_to_layer) rather than by the negative's luma: Portra B&W's,
-//panchromatic. Without a folder it's under data/paper, and the paper is RA5 Pan: RA5 B&W
-//at RA5 Paper's contrast (scan_gamma; a fit to Portra B&W's grey scale, 1.65, printed
-//softer than wanted), exposed through Portra B&W's sensitivity, for colour rolls. The variable contrast papers' are blue-green only, and would print a colour
-//negative's reds black, so they keep luma.
+//sensitivity, for a one-layer paper, is its log10 sensitivity's file under data/paper, which
+//it's exposed through (status_m_to_layer) rather than by the negative's luma: Portra B&W's,
+//panchromatic. The variable contrast papers' are blue-green only, and would print a colour
+//negative's reds black, so they keep luma. With no folder the paper is RA5 Pan: RA5 B&W at
+//RA5 Paper's contrast (scan_gamma; a fit to Portra B&W's grey scale, 1.65, printed softer
+//than wanted), exposed through Portra B&W's sensitivity, for colour rolls.
 //grey_scale, set for a stock with dyes and sensitivities but no characteristic curves in its
 //datasheet, is the folder of a stock whose neutral grey scale stands in for them
 //(load_borrowed_stock).
-//dyes, set for a stock with characteristic curves but no dyes or sensitivities in its
-//datasheet, is the folder of a stock of the same family to take them from.
-//Portra Endura and Supra Endura load (Supra with dyes "kodak_endura_premier") but aren't
-//offered. Ultra Endura's and Crystal Archive Type CA's data (their folders) aren't either: Ultra's
-//own cyan (631 nm, falling off past 660) printed its greys red-magenta, and with Premier's
-//dyes it printed as Premier; Type CA's broader dyes printed it flat. Type CA would take
-//grey_scale "kodak_endura_premier" and dmax_aim (2.00, 2.00, 1.95).
 //dmax_aim, when set, is a Status A R, G, B black to print, for a stock whose borrowed curves
 //would print another (aim_dmax). Crystal Archive's is its datasheet's printer calibration aim,
 //2.12/2.18/2.05, its balance kept but scaled to Endura Premier's depth (2.57/2.42/2.37 as
@@ -131,25 +125,24 @@ struct Paper
 	const char* silver = nullptr;
 	bool bw = false;
 	const char* grey_scale = nullptr;
-	const char* dyes = nullptr;
 	bool ra5_paper = false;
 	glm::vec3 dmax_aim = glm::vec3(0.0f);
 	const char* sensitivity = nullptr;
 };
 
 const Paper papers[] = {
-	{"RA5 Paper", nullptr, 0.0f, nullptr, false, nullptr, nullptr, true},
+	{"RA5 Paper", nullptr, 0.0f, nullptr, false, nullptr, true},
 	{"RA5 Scan", nullptr},
-	{"RA5 Pan", nullptr, 0.0f, nullptr, false, nullptr, nullptr, false, glm::vec3(0.0f),
+	{"RA5 Pan", nullptr, 0.0f, nullptr, false, nullptr, false, glm::vec3(0.0f),
 		"kodak_portra_bw/log_sensitivity.csv"},
 	{"RA5 B&W", nullptr, 0.0f, nullptr, true},
 	{"Kodak Endura Premier", "kodak_endura_premier"},
 	{"Fujifilm Crystal Archive Type II", "fujifilm_crystal_archive_typeii", 0.0f, nullptr, false,
-		"kodak_endura_premier", nullptr, false, glm::vec3(2.46f, 2.53f, 2.38f)},
+		"kodak_endura_premier", false, glm::vec3(2.46f, 2.53f, 2.38f)},
 	{"Kodak 2383 (LAD)", "kodak_2383", 1.0f},
 	{"Kodak 2393 (LAD)", "kodak_2393", 1.0f},
-	{"Kodak Portra B&W", "kodak_portra_bw", 0.0f, "density_curve_g.csv", false, nullptr, nullptr, false,
-		glm::vec3(0.0f), "log_sensitivity.csv"},
+	{"Kodak Portra B&W", "kodak_portra_bw", 0.0f, "density_curve_g.csv", false, nullptr, false,
+		glm::vec3(0.0f), "kodak_portra_bw/log_sensitivity.csv"},
 	{"Ilford Multigrade IV RC", "ilford_multigrade_iv_rc", 0.0f, "density_curve_2.csv", true},
 	{"Kodak Polycontrast IV RC", "kodak_polycontrast_iv_rc", 0.0f, "density_curve_white.csv", true},
 };
@@ -308,15 +301,21 @@ glm::mat3 dye_densities(const std::vector<float> sensors[3], const Dyes& dyes)
 //paper.
 glm::vec3 render_dyes(const Dyes& dyes, glm::vec3 amount)
 {
-	glm::vec3 xyz(0.0f), white(0.0f);
+	//bare paper, the same every call
+	static const glm::vec3 white = []
+	{
+		glm::vec3 xyz(0.0f);
+		for(int32_t i = 0; i < spectral_count; ++i) xyz += d65_spd[i] * cie_1931_xyz[i];
+		return xyz_to_rec709 * xyz;
+	}();
+	glm::vec3 xyz(0.0f);
 	for(int32_t i = 0; i < spectral_count; ++i)
 	{
 		//the dyes stack in the emulsion, so their densities add and their transmittances multiply
 		float transmittance = powf(10.0f, -glm::dot(amount, dyes[i]));
 		xyz += d65_spd[i] * transmittance * cie_1931_xyz[i];
-		white += d65_spd[i] * cie_1931_xyz[i];
 	}
-	return (xyz_to_rec709 * xyz) / (xyz_to_rec709 * white);
+	return (xyz_to_rec709 * xyz) / white;
 }
 
 //The dye amounts that print a neutral mid grey, the printer's filtration. Equal densities
@@ -471,12 +470,6 @@ bool operator==(const RA5Settings& a, const RA5Settings& b)
 	return a.dmax == b.dmax && a.crossover == b.crossover && a.slope == b.slope;
 }
 
-//RA5 Paper's layer densities at a paper log E, relative to mid grey's.
-glm::vec3 ra5_density(const RA5Settings& settings, float log_e)
-{
-	return glm::vec3(scan_density(settings.dmax, scan_gamma, log_e));
-}
-
 //RA5 Paper's dyes, split like a speaker crossover on log wavelength: yellow a low pass,
 //magenta the band, cyan a high pass, each edge a logistic at slope (steeper overlaps less,
 //the crosstalk that desaturates). Between the cuts they sum to a flat density, so equal
@@ -503,10 +496,26 @@ Dyes crossover_dyes(glm::vec2 crossover, float slope, glm::vec2 cuts)
 const char* negative_dyes_dir = "./data/film/negative/generic_a";
 const char* status_a_dir = "./data/densitometer/status_A";
 const char* status_m_dir = "./data/densitometer/status_M";
+const std::filesystem::path paper_data_dir = "./data/paper";
 
-//A paper as the bake needs it, a stock off its datasheet.
+//Status A's spectral products, light included, red, green, blue.
+void load_status_a(std::vector<float> out[3])
+{
+	const char* files[3] = {"responsivity_r.csv", "responsivity_g.csv", "responsivity_b.csv"};
+	for(int32_t k = 0; k < 3; ++k)
+		out[k] = load_spectrum(std::filesystem::path(status_a_dir) / files[k], 0.0f);
+}
+
+//What a PaperModel is, which decides how print_stops prints it. stock: dyes and per-layer
+//curves, the datasheet stocks; silver: one neutral curve (load_silver); scan: RA5 Scan, a curve
+//per channel driving primaries; scan_bw: RA5 B&W and RA5 Pan, one curve printed neutral;
+//ra5_paper: RA5 Paper, printed as a stock.
+enum class PaperKind { stock, silver, scan, scan_bw, ra5_paper };
+
+//A paper as the bake needs it.
 struct PaperModel
 {
+	PaperKind kind = PaperKind::stock;
 	Dyes dyes;
 	glm::mat3 to_paper; //status_m_to_paper, the negative's densities to the layers' log E
 	float log_e_lo = 0.0f; //the curves' log E range, sampled evenly
@@ -514,17 +523,15 @@ struct PaperModel
 	std::vector<glm::vec3> amount; //each layer's dye amount over that range
 	glm::vec3 log_e_grey; //each layer's log E for its share of a neutral mid grey
 	float view_gain = 1.0f; //how much brighter the print is shown, its aim grey to 18%
-	bool silver = false; //amount is the silver's density, the same in all three, no dyes
+	//silver: amount is the silver's density, the same in all three, no dyes
 	//a one-layer paper's log E per unit of each Status M density (status_m_to_layer), or zero
 	//to be exposed by the negative's luma
 	glm::vec3 layer_weights = glm::vec3(0.0f);
-	bool scan = false; //RA5 Scan: scan_curve and primaries below, no dyes or curves above
-	bool scan_bw = false; //RA5 B&W and RA5 Pan, one channel printed neutral, no primaries
-	float bw_gamma = scan_bw_gamma; //its curve's, RA5 Pan's scan_gamma
+	//the scans: scan_curve, and the colour one's primaries, no dyes or curves above
+	float scan_contrast = scan_gamma; //the scan curve's gamma, RA5 B&W's scan_bw_gamma
 	ScanSettings scan_curve;
 	glm::mat3 primaries; //linear Rec.709, a column per channel, summing to paper white
-	bool ra5_paper = false; //RA5 Paper, a dye paper like the stocks, made at ra5
-	RA5Settings ra5;
+	RA5Settings ra5; //RA5 Paper's, the dyes and curves above made from it
 };
 
 //The print as the eye adapted to it sees it: scaled by gain, then above a knee rolled off
@@ -586,28 +593,25 @@ float find_log_e(const PaperModel& paper, int32_t k, float amount)
 }
 
 //A stock off its datasheet: <paper_dir>'s density_curve_{r,g,b}, read through Status A,
-//dye_density_{c,m,y} and log_sensitivity_{r,g,b}, the last two from dye_dir instead when it's
-//given. false if any is missing.
-bool load_stock(const std::filesystem::path& paper_dir, PaperModel& out, std::filesystem::path dye_dir = {})
+//dye_density_{c,m,y} and log_sensitivity_{r,g,b}. false if any is missing.
+bool load_stock(const std::filesystem::path& paper_dir, PaperModel& out)
 {
-	if(dye_dir.empty()) dye_dir = paper_dir;
 	const char* curve_files[3] = {"density_curve_r.csv", "density_curve_g.csv", "density_curve_b.csv"};
-	const char* status_a_files[3] = {"responsivity_r.csv", "responsivity_g.csv", "responsivity_b.csv"};
 	const char* needed[] = {"dye_density_c.csv", "dye_density_m.csv", "dye_density_y.csv",
 		"log_sensitivity_r.csv", "log_sensitivity_g.csv", "log_sensitivity_b.csv"};
 	for(const char* file : needed)
-		if(load_csv(dye_dir / file).size() < 2) return false;
+		if(load_csv(paper_dir / file).size() < 2) return false;
 
 	std::vector<glm::vec2> curve[3];
-	std::vector<float> status_a[3];
 	for(int32_t k = 0; k < 3; ++k)
 	{
 		curve[k] = load_csv(paper_dir / curve_files[k]);
 		if(curve[k].size() < 2) return false;
-		status_a[k] = load_spectrum(std::filesystem::path(status_a_dir) / status_a_files[k], 0.0f);
 	}
-	out.dyes = load_dyes(dye_dir);
-	out.to_paper = status_m_to_paper(negative_dyes_dir, status_m_dir, dye_dir);
+	std::vector<float> status_a[3];
+	load_status_a(status_a);
+	out.dyes = load_dyes(paper_dir);
+	out.to_paper = status_m_to_paper(negative_dyes_dir, status_m_dir, paper_dir);
 
 	//The datasheet is Status A readings of a grey scale, all three layers at the same log E
 	//and each reading mixing all three dyes through the others' side absorptions. Unmixed at
@@ -655,6 +659,24 @@ bool load_stock(const std::filesystem::path& paper_dir, PaperModel& out, std::fi
 	return anchor();
 }
 
+//Fills a paper whose layers all follow one neutral curve, its dyes already set: each layer's
+//amount is neutral_density(log E from grey), over curve_reach either side of grey, times its
+//dye amount per unit density in the neutral grey, so equal densities print neutral.
+template<typename F> void sample_neutral(PaperModel& out, F neutral_density)
+{
+	const float grey = -log10f(0.18f);
+	glm::vec3 dye_scale = solve_grey_dyes(out.dyes, glm::vec3(grey)) / grey;
+	out.log_e_lo = -curve_reach;
+	out.log_e_hi = curve_reach;
+	out.log_e_grey = glm::vec3(0.0f);
+	out.amount.resize(curve_size);
+	for(int32_t i = 0; i < curve_size; ++i)
+	{
+		float log_e = out.log_e_lo + (out.log_e_hi - out.log_e_lo) * (float)i / (float)(curve_size - 1);
+		out.amount[i] = neutral_density(log_e) * dye_scale;
+	}
+}
+
 //A stock whose datasheet has its dyes and sensitivities but no characteristic curves: each
 //layer takes another stock's neutral grey scale instead (grey_dir's, read by load_stock), as
 //one curve, the visual density of that stock's grey print at each log E from its mid grey, the
@@ -674,19 +696,11 @@ bool load_borrowed_stock(const std::filesystem::path& paper_dir, const std::file
 	out.dyes = load_dyes(paper_dir);
 	out.to_paper = status_m_to_paper(negative_dyes_dir, status_m_dir, paper_dir);
 
-	const glm::vec3 luma(0.2126f, 0.7152f, 0.0722f);
-	const float grey = -log10f(0.18f);
-	glm::vec3 dye_scale = solve_grey_dyes(out.dyes, glm::vec3(grey)) / grey;
-	out.log_e_lo = -curve_reach;
-	out.log_e_hi = curve_reach;
-	out.log_e_grey = glm::vec3(0.0f);
-	out.amount.resize(curve_size);
-	for(int32_t i = 0; i < curve_size; ++i)
+	sample_neutral(out, [&](float log_e)
 	{
-		float log_e = out.log_e_lo + (out.log_e_hi - out.log_e_lo) * (float)i / (float)(curve_size - 1);
 		glm::vec3 print = render_dyes(lender.dyes, sample_amount(lender, lender.log_e_grey + glm::vec3(log_e)));
-		out.amount[i] = -log10f(glm::dot(luma, print)) * dye_scale;
-	}
+		return -log10f(glm::dot(rec709_luma, print));
+	});
 	return true;
 }
 
@@ -697,10 +711,8 @@ bool load_borrowed_stock(const std::filesystem::path& paper_dir, const std::file
 //density 0 here, D-min off, so the aim is taken above it.
 void aim_dmax(PaperModel& out, glm::vec3 aim)
 {
-	const char* status_a_files[3] = {"responsivity_r.csv", "responsivity_g.csv", "responsivity_b.csv"};
 	std::vector<float> status_a[3];
-	for(int32_t k = 0; k < 3; ++k)
-		status_a[k] = load_spectrum(std::filesystem::path(status_a_dir) / status_a_files[k], 0.0f);
+	load_status_a(status_a);
 	auto read = [&](glm::vec3 amount)
 	{
 		glm::vec3 density;
@@ -749,7 +761,7 @@ bool load_silver(const std::filesystem::path& curve_path, PaperModel& out)
 {
 	std::vector<glm::vec2> curve = load_csv(curve_path);
 	if(curve.size() < 2) return false;
-	out.silver = true;
+	out.kind = PaperKind::silver;
 	auto sample = [&](float lo, float hi)
 	{
 		out.log_e_lo = lo;
@@ -790,7 +802,7 @@ const float scan_green_turn = -5.0f;
 //each keeping its luminance, so they still sum to white.
 glm::mat3 scan_primaries(const PaperModel& endura)
 {
-	const glm::vec3 luma(0.2126f, 0.7152f, 0.0722f);
+	const glm::vec3& luma = rec709_luma;
 	glm::mat3 colours;
 	for(int32_t k = 0; k < 3; ++k)
 	{
@@ -819,12 +831,12 @@ glm::mat3 scan_primaries(const PaperModel& endura)
 //the colour one's primaries, is missing.
 bool load_scan(const ScanSettings& settings, bool bw, PaperModel& out)
 {
-	out.scan = true;
-	out.scan_bw = bw;
+	out.kind = bw ? PaperKind::scan_bw : PaperKind::scan;
+	out.scan_contrast = bw ? scan_bw_gamma : scan_gamma;
 	out.scan_curve = settings;
 	if(bw) return true;
 	PaperModel endura;
-	if(!load_stock("./data/paper/kodak_endura_premier", endura)) return false;
+	if(!load_stock(paper_data_dir / "kodak_endura_premier", endura)) return false;
 	out.primaries = scan_primaries(endura);
 	return true;
 }
@@ -833,24 +845,26 @@ bool load_scan(const ScanSettings& settings, bool bw, PaperModel& out)
 //(Crystal Archive Type II's matrix was tried and taken out).
 void load_ra5_paper(const RA5Settings& settings, PaperModel& out)
 {
-	out.ra5_paper = true;
+	out.kind = PaperKind::ra5_paper;
 	out.ra5 = settings;
 	out.dyes = crossover_dyes(settings.crossover, settings.slope, ra5_cuts);
 	out.to_paper = glm::mat3(1.0f);
+	sample_neutral(out, [&](float log_e) { return scan_density(settings.dmax, scan_gamma, log_e); });
+}
 
-	//each layer's density times its dye amount per unit density in the neutral grey
-	const float grey = -log10f(0.18f);
-	glm::vec3 dye_scale = solve_grey_dyes(out.dyes, glm::vec3(grey)) / grey;
-
-	out.log_e_lo = -curve_reach;
-	out.log_e_hi = curve_reach;
-	out.log_e_grey = glm::vec3(0.0f);
-	out.amount.resize(curve_size);
-	for(int32_t i = 0; i < curve_size; ++i)
-	{
-		float log_e = out.log_e_lo + (out.log_e_hi - out.log_e_lo) * (float)i / (float)(curve_size - 1);
-		out.amount[i] = ra5_density(settings, log_e) * dye_scale;
-	}
+//A one-layer paper's log E from grey's (the silver papers, RA5 B&W and RA5 Pan): one emulsion
+//exposed by the light through all three of the negative's channels, summed. Through the
+//paper's own sensitivity when it has one (layer_weights: Portra B&W's, panchromatic), as a
+//colour stock's layer is, its log E falling with the negative's densities, weighted. Otherwise
+//weighed as the eye would, Rec.709's luma: a B&W negative is the same in all three, so for one
+//the weights don't matter, and a variable contrast paper's own sensitivity is blue-green only,
+//which would print a colour negative's reds black. Grey passes 1 in each, landing on grey.
+float one_layer_log_e(const PaperModel& paper, glm::vec3 stops)
+{
+	if(paper.layer_weights != glm::vec3(0.0f))
+		return -glm::dot(paper.layer_weights, film_gamma * stops * log10f(2.0f));
+	glm::vec3 transmission = glm::pow(glm::vec3(10.0f), -film_gamma * stops * log10f(2.0f));
+	return log10f(glm::dot(rec709_luma, transmission));
 }
 
 //The print of a positive, in stops from mid grey per channel, linear Rec.709. The chain:
@@ -862,51 +876,28 @@ glm::vec3 print_stops(const PaperModel& paper, glm::vec3 stops)
 {
 	//a denser negative passes less light, so the paper's exposure falls as the negative's
 	//density rises
-	//the silver papers' and RA5 B&W's exposure: one emulsion exposed by the light through
-	//all three of the negative's channels, summed. It weighs them as the eye would, Rec.709's
-	//luma: a B&W negative is the same in all three, so for one the weights don't matter, and a
-	//silver paper's own sensitivity is blue-green only, which would print a colour negative's
-	//reds black. Grey passes 1 in each so it lands on the paper's grey
-	const glm::vec3 luma(0.2126f, 0.7152f, 0.0722f);
-	if(paper.scan_bw)
+	if(paper.kind == PaperKind::scan_bw)
 	{
-		//RA5 Pan through its own sensitivity, as Portra B&W is (below)
-		float log_e;
-		if(paper.layer_weights != glm::vec3(0.0f))
-			log_e = -glm::dot(paper.layer_weights, film_gamma * stops * log10f(2.0f));
-		else
-		{
-			glm::vec3 transmission = glm::pow(glm::vec3(10.0f), -film_gamma * stops * log10f(2.0f));
-			log_e = log10f(glm::dot(luma, transmission));
-		}
-		return glm::vec3(powf(10.0f, -scan_density(paper.scan_curve.dmax, paper.bw_gamma, log_e)));
+		float log_e = one_layer_log_e(paper, stops);
+		return glm::vec3(powf(10.0f, -scan_density(paper.scan_curve.dmax, paper.scan_contrast, log_e)));
 	}
-	if(paper.scan)
+	if(paper.kind == PaperKind::scan)
 	{
 		//each channel on its own, no crosstalk, its transmittance driving its primary. Grey
 		//passes 0.18 in each, which the primaries sum to a neutral 0.18
 		glm::vec3 log_e = -film_gamma * stops * log10f(2.0f);
 		glm::vec3 density;
-		for(int32_t k = 0; k < 3; ++k) density[k] = scan_density(paper.scan_curve.dmax, scan_gamma, log_e[k]);
+		for(int32_t k = 0; k < 3; ++k) density[k] = scan_density(paper.scan_curve.dmax, paper.scan_contrast, log_e[k]);
 		//the neutral of the same luminance: each primary's luminance its weight
-		glm::vec3 weights = glm::transpose(paper.primaries) * luma;
+		glm::vec3 weights = glm::transpose(paper.primaries) * rec709_luma;
 		float neutral = -log10f(glm::dot(weights, glm::pow(glm::vec3(10.0f), -density)));
 		density = spread_density(density, neutral, paper.scan_curve.saturation, paper.scan_curve.dmax);
 		return paper.primaries * glm::pow(glm::vec3(10.0f), -density);
 	}
-	if(paper.silver)
+	if(paper.kind == PaperKind::silver)
 	{
-		//exposed as above, or through the paper's own sensitivity when it has one (Portra B&W,
-		//panchromatic), as a colour stock's layer is: its log E falls with the negative's
-		//densities, weighted. The print the image's reflectance, neutral
-		glm::vec3 log_e;
-		if(paper.layer_weights != glm::vec3(0.0f))
-			log_e = paper.log_e_grey - glm::vec3(glm::dot(paper.layer_weights, film_gamma * stops * log10f(2.0f)));
-		else
-		{
-			glm::vec3 transmission = glm::pow(glm::vec3(10.0f), -film_gamma * stops * log10f(2.0f));
-			log_e = paper.log_e_grey + glm::vec3(log10f(glm::dot(luma, transmission)));
-		}
+		//the print the image's reflectance, neutral
+		glm::vec3 log_e = paper.log_e_grey + glm::vec3(one_layer_log_e(paper, stops));
 		return glm::vec3(powf(10.0f, -sample_amount(paper, log_e).x));
 	}
 	//the negative's grey sits at 0.63 above D-min, which cancels; the round trip is kept
@@ -925,8 +916,9 @@ glm::vec3 layer_density(const PaperModel& paper, float stops)
 {
 	//through the negative, a brighter scene is less light on the paper
 	float log_e = -film_gamma * stops * log10f(2.0f);
-	if(paper.scan) return glm::vec3(scan_density(paper.scan_curve.dmax, paper.scan_bw ? paper.bw_gamma : scan_gamma, log_e));
-	if(paper.silver) return glm::vec3(sample_amount(paper, paper.log_e_grey + glm::vec3(log_e)).x);
+	if(paper.kind == PaperKind::scan || paper.kind == PaperKind::scan_bw)
+		return glm::vec3(scan_density(paper.scan_curve.dmax, paper.scan_contrast, log_e));
+	if(paper.kind == PaperKind::silver) return glm::vec3(sample_amount(paper, paper.log_e_grey + glm::vec3(log_e)).x);
 	const float grey = -log10f(0.18f);
 	glm::vec3 amount = sample_amount(paper, paper.log_e_grey + paper.to_paper * glm::vec3(log_e));
 	return amount / sample_amount(paper, paper.log_e_grey) * grey;
@@ -941,26 +933,21 @@ bool load_paper(const Paper& paper, const ScanSettings& scan, const RA5Settings&
 		load_ra5_paper(ra5, out);
 		return true;
 	}
-	if(!paper.folder && paper.sensitivity)
+	if(paper.sensitivity) out.layer_weights = status_m_to_layer(negative_dyes_dir, status_m_dir, paper_data_dir / paper.sensitivity);
+	if(!paper.folder)
 	{
-		//RA5 Pan: RA5 Paper's curve on one channel, exposed through the sensitivity
-		load_scan(scan, true, out);
-		out.bw_gamma = scan_gamma;
-		out.layer_weights = status_m_to_layer(negative_dyes_dir, status_m_dir, std::filesystem::path("./data/paper") / paper.sensitivity);
+		//RA5 Pan, with a sensitivity, is RA5 B&W exposed through it at RA5 Paper's contrast
+		if(!load_scan(scan, paper.bw || paper.sensitivity, out)) return false;
+		if(paper.sensitivity) out.scan_contrast = scan_gamma;
 		return true;
 	}
-	if(!paper.folder) return load_scan(scan, paper.bw, out);
-	std::filesystem::path dir = std::filesystem::path("./data/paper") / paper.folder;
-	if(paper.silver)
-	{
-		if(paper.sensitivity) out.layer_weights = status_m_to_layer(negative_dyes_dir, status_m_dir, dir / paper.sensitivity);
-		return load_silver(dir / paper.silver, out);
-	}
+	std::filesystem::path dir = paper_data_dir / paper.folder;
+	if(paper.silver) return load_silver(dir / paper.silver, out);
 	if(paper.grey_scale)
 	{
-		if(!load_borrowed_stock(dir, std::filesystem::path("./data/paper") / paper.grey_scale, out)) return false;
+		if(!load_borrowed_stock(dir, paper_data_dir / paper.grey_scale, out)) return false;
 	}
-	else if(!load_stock(dir, out, paper.dyes ? std::filesystem::path("./data/paper") / paper.dyes : std::filesystem::path())) return false;
+	else if(!load_stock(dir, out)) return false;
 	if(paper.dmax_aim.x > 0.0f) aim_dmax(out, paper.dmax_aim);
 
 	//the printer lights: each layer's exposure moved until grey prints neutral at the aim. A
@@ -981,13 +968,22 @@ bool load_paper(const Paper& paper, const ScanSettings& scan, const RA5Settings&
 std::vector<glm::vec3> bake_paper(const PaperModel& paper)
 {
 	std::vector<glm::vec3> out(lut_size * lut_size * lut_size);
-	for(int32_t b = 0; b < lut_size; ++b)
-		for(int32_t g = 0; g < lut_size; ++g)
-			for(int32_t r = 0; r < lut_size; ++r)
-			{
-				glm::vec3 stops = lut_lo + (lut_hi - lut_lo) * glm::vec3(r, g, b) / (float)(lut_size - 1);
-				out[(b * lut_size + g) * lut_size + r] = print_stops(paper, stops);
-			}
+	//every texel stands alone, so the blue slabs are shared between threads, the live rebakes
+	//being on the sliders' drag
+	int32_t threads = std::max(1, std::min((int32_t)std::thread::hardware_concurrency(), lut_size));
+	std::vector<std::thread> workers;
+	for(int32_t t = 0; t < threads; ++t)
+		workers.emplace_back([&, t]
+		{
+			for(int32_t b = t; b < lut_size; b += threads)
+				for(int32_t g = 0; g < lut_size; ++g)
+					for(int32_t r = 0; r < lut_size; ++r)
+					{
+						glm::vec3 stops = lut_lo + (lut_hi - lut_lo) * glm::vec3(r, g, b) / (float)(lut_size - 1);
+						out[(b * lut_size + g) * lut_size + r] = print_stops(paper, stops);
+					}
+		});
+	for(std::thread& worker : workers) worker.join();
 	return out;
 }
 
