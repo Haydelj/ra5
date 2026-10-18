@@ -1,7 +1,7 @@
 #pragma once
 #include "stdafx.hpp"
 #include "shader.hpp"
-#include "lut.hpp"
+#include "inverter.hpp"
 
 static void glfw_error_callback(int error, const char* description)
 {

@@ -21,3 +21,5 @@
 #include <thread>
 #include <atomic>
 #include <fstream>
+#include <sstream>
+#include <array>

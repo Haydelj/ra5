@@ -1,0 +1,2 @@
+grey_scale kodak_endura_premier
+dmax_aim 2.00 2.00 1.95

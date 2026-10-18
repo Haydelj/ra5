@@ -3,7 +3,7 @@
 #include "window.hpp"
 #include "raw.hpp"
 #include "ui.hpp"
-#include "lut.hpp"
+#include "inverter.hpp"
 #include "contact_sheet.hpp"
 #include "roll.hpp"
 #include "dng.hpp"
@@ -18,25 +18,24 @@ int main()
     uint32_t display = load_program("./shaders/pass-through.vs", "./shaders/display.fs");
     uint32_t tri = create_screen_tri();
 
-    //every paper baked up front, switching is just a texture
-    //the RA5 Scans' settings, one per paper, and RA5 Paper's. The models are kept so a scan
-    //can rebake without reloading
-    ScanSettings scans[paper_count];
-    RA5Settings ra5;
-    PaperModel models[paper_count];
+    //every paper baked up front, switching is just a texture. RA5's own are rebuilt from ra5
+    //as its sliders move, baked is what they were last built at
+    RA5Settings ra5, baked;
+    std::vector<Inverter> models(paper_count);
     uint32_t paper_luts[paper_count];
     for(int32_t i = 0; i < paper_count; ++i)
     {
-        if(!load_paper(papers[i], scans[i], ra5, models[i])) return 1;
-        paper_luts[i] = upload_lut(bake_paper(models[i]));
+        if(!build_paper(papers[i], ra5, models[i])) return 1;
+        paper_luts[i] = upload_lut(bake_lut(models[i]));
     }
     //the paper last picked for colour rolls and for B&W ones
     int32_t papers_picked[2] = {first_paper(false), first_paper(true)};
     bool show_paper = false;
-    //drawn faint behind the paper's dyes, the stock RA5 Paper's defaults were fitted to
-    Dyes endura_dyes = load_dyes("./data/paper/kodak_endura_premier");
+    //drawn faint behind the paper's dyes for reference, Endura Premier's
+    Dyes endura_dyes = load_dyes(paper_data_dir / "kodak_endura_premier");
 
-    InvertSettings invert_settings;
+    PrintSettings print_settings;
+    uint32_t channels = 0; //the roll's, as last seen, to set its film gamma once known
     Texture negative;
     std::shared_future<Image> current; //what negative holds, kept for export
     int32_t roll_index = 0;
@@ -61,10 +60,15 @@ int main()
 
         //the roll's average prints grey: its exposure and white balance
         update_grey(roll);
-        invert_settings.grey = roll.grey;
-        //colour until a frame says otherwise
+        print_settings.grey = roll.grey;
+        //colour until a frame says otherwise, the film gamma following
         update_channels(roll);
         bool mono = roll.channels == 1;
+        if(roll.channels != channels)
+        {
+            channels = roll.channels;
+            print_settings.film_gamma = default_film_gamma(mono);
+        }
 
         begin_ui();
         int32_t picked = pick_roll(rolls, roll_index);
@@ -80,38 +84,27 @@ int main()
         }
         index = browse(roll.paths, index);
         index = pick_from_sheet(roll.thumbnails, index);
-        edit_invert(invert_settings);
+        edit_invert(print_settings, mono);
         papers_picked[mono] = pick_paper(papers_picked[mono], mono, show_paper);
         int32_t paper = papers_picked[mono];
-        if(show_paper) edit_paper(papers[paper], models[paper], ra5, scans[paper], endura_dyes, show_paper);
-        //the analytic papers rebaked as their settings move: RA5 Paper remade, a scan's model
-        //only taking the new curve
-        bool rebake = false;
-        PaperKind kind = models[paper].kind;
-        if(kind == PaperKind::ra5_paper)
-        {
-            rebake = !(ra5 == models[paper].ra5);
-            if(rebake) load_ra5_paper(ra5, models[paper]);
-        }
-        else if(kind == PaperKind::scan || kind == PaperKind::scan_bw)
-        {
-            rebake = !(scans[paper] == models[paper].scan_curve);
-            models[paper].scan_curve = scans[paper];
-        }
-        if(rebake)
-        {
-            glDeleteTextures(1, &paper_luts[paper]);
-            paper_luts[paper] = upload_lut(bake_paper(models[paper]));
-        }
+        if(show_paper) edit_paper(papers[paper], models[paper], ra5, endura_dyes, show_paper);
+        //RA5's own rebuilt and rebaked as their settings move
+        for(int32_t i = 0; i < paper_count; ++i)
+            if(settings_changed(papers[i], ra5, baked) && build_paper(papers[i], ra5, models[i]))
+            {
+                glDeleteTextures(1, &paper_luts[i]);
+                paper_luts[i] = upload_lut(bake_lut(models[i]));
+            }
+        baked = ra5;
         finish_roll_export(roll_export);
         ExportClicks export_clicks = export_buttons(roll_export.done, roll_running(roll_export) ? roll_export.total : 0, roll.measured);
-        if(export_clicks.profiles) write_profiles(scans, ra5);
-        if(export_clicks.roll) start_roll_export(roll_export, roll.paths, invert_settings, papers[paper], scans[paper], ra5);
+        if(export_clicks.profiles) write_profiles(ra5);
+        if(export_clicks.roll) start_roll_export(roll_export, roll.paths, print_settings, papers[paper], ra5);
 
         if(export_clicks.frame && loaded >= 0 && roll.measured)
-            export_dng(current.get(), roll.paths[loaded], invert_settings, papers[paper], scans[paper], ra5);
+            export_dng(current.get(), roll.paths[loaded], print_settings, papers[paper], ra5);
 
-        set_invert(display, invert_settings);
+        set_invert(display, print_settings);
         print_thumbnails(roll.sheet, roll.thumbnails, display, tri, paper_luts[paper]);
         if(loaded >= 0) present(window, display, tri, negative, paper_luts[paper]);
         else //nothing decoded yet

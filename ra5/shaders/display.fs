@@ -4,35 +4,43 @@ uniform vec2 res;
 uniform vec2 tex_res;
 uniform float margin; //1 fills the target, more leaves paper around the image
 uniform sampler2D negative; //the scan
-uniform sampler3D paper; //the positive in stops from mid grey to the print, see lut.hpp
+uniform sampler3D paper; //the positive in stops from mid grey to the print, linear Rec.2020, see inverter.hpp
 uniform vec2 lut_range; //stops at the first and last node
 uniform float lut_size;
 
 //the inversion, set from invert.hpp, see there
+uniform float film_gamma;
 uniform float exposure; //stops
 uniform float contrast; //log2 of the gamma multiplier
 uniform float temp;
 uniform float tint;
 uniform vec3 grey; //the scan at mid grey, the roll's
-uniform float film_gamma;
 
 out vec4 FragColor;
 
 //invert in invert.hpp, kept in sync by hand
 vec3 invert(vec3 color)
 {
-	//density relative to the roll's grey. the floor keeps a scan's black (the film holder,
-	//clipped noise) off infinity
-	vec3 density = log(grey / max(color, 1.0e-6)) / log(10.0);
-	//gamma 1 about grey, exposed. exposure comes first so contrast pivots on mid grey as
-	//exposed, and its stops are scaled by the contrast
-	vec3 positive = pow(vec3(10.0), density / film_gamma) * exp2(exposure);
+	//the transmittance relative to the roll's grey. the floor keeps a scan's black (the film
+	//holder, clipped noise) off infinity
+	vec3 negative = max(color, 1.0e-6) / grey;
+	//scene linear, 0.18 at grey, at the film's gamma
+	vec3 positive = 0.18 * pow(negative, vec3(-1.0 / film_gamma));
+	//exposure comes first so contrast pivots on mid grey as exposed, and its stops are scaled
+	//by the contrast
+	positive = positive / 0.18 * exp2(exposure);
 	positive = 0.18 * pow(positive, vec3(exp2(contrast)));
 
 	//gains on the scene-linear positive. temp moves red and blue half a stop each way per
 	//unit, tint green half a stop
 	return positive * exp2(0.5 * vec3(temp, -tint, -temp));
 }
+
+//linear Rec.2020, the print's working space, to the display's Rec.709, both D65. Columns
+const mat3 rec2020_to_rec709 = mat3(
+	1.6604910, -0.1245505, -0.0181508,
+	-0.5876411, 1.1328999, -0.1005789,
+	-0.0728499, -0.0083494, 1.1187297);
 
 //linear to the sRGB display's encoding
 vec3 encode_srgb(vec3 lin)
@@ -64,5 +72,5 @@ void main()
 	//onto the lookup's texel centres
 	vec3 coord = (stops - lut_range.x) / (lut_range.y - lut_range.x);
 	coord = (coord * (lut_size - 1.0) + 0.5) / lut_size;
-	FragColor = vec4(encode_srgb(texture(paper, coord).rgb), 1.0);
+	FragColor = vec4(encode_srgb(rec2020_to_rec709 * texture(paper, coord).rgb), 1.0);
 }

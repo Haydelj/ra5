@@ -1,0 +1,2 @@
+e19 july 2003
+Not offered in RA5: never evaluated, kept with the data it came with. It loads as a stock: moved to data/paper with a line in papers[].

@@ -244,7 +244,7 @@ const float dng_scale = 1.0f / 16.0f;
 //The negative inverted to the DNG's samples, the positive at dng_scale, RGB interleaved. Each
 //channel of the inversion only reads its own, and the scan is 16 bit, so it's a table per
 //channel of every possible input, filled by invert itself, then a lookup per sample.
-std::vector<uint16_t> positive_samples(const Image& image, const InvertSettings& settings)
+std::vector<uint16_t> positive_samples(const Image& image, const PrintSettings& settings)
 {
 	std::vector<glm::u16vec3> table(65536);
 	for(uint32_t v = 0; v < 65536; ++v)
@@ -369,14 +369,14 @@ std::string export_path(const std::string& input)
 }
 
 //The negative inverted at settings and printed through paper, written under input's name in
-//./output, RA5 Scan at scan and RA5 Paper at ra5. No GL, so it can run on any thread.
-bool export_dng(const Image& negative, const std::string& input, const InvertSettings& settings, const Paper& paper,
-	const ScanSettings& scan, const RA5Settings& ra5)
+//./output, RA5's own at ra5. No GL, so it can run on any thread.
+bool export_dng(const Image& negative, const std::string& input, const PrintSettings& settings, const Paper& paper,
+	const RA5Settings& ra5)
 {
-	PaperModel model;
-	if(negative.pixels.empty() || !load_paper(paper, scan, ra5, model)) return false;
+	Inverter model;
+	if(negative.pixels.empty() || !build_paper(paper, ra5, model)) return false;
 	return write_dng(export_path(input), positive_samples(negative, settings), negative.width, negative.height,
-		build_profile(paper, model));
+		build_profile(paper, ra5, model));
 }
 
 //Every file of a roll exported in the background at the settings and paper it started with,
@@ -398,13 +398,13 @@ struct RollExport
 };
 
 //Does nothing if one is already running.
-void start_roll_export(RollExport& roll, const std::vector<std::string>& paths, const InvertSettings& settings,
-	const Paper& paper, const ScanSettings& scan, const RA5Settings& ra5)
+void start_roll_export(RollExport& roll, const std::vector<std::string>& paths, const PrintSettings& settings,
+	const Paper& paper, const RA5Settings& ra5)
 {
-	PaperModel model;
-	if(!roll.workers.empty() || !load_paper(paper, scan, ra5, model)) return;
+	Inverter model;
+	if(!roll.workers.empty() || !build_paper(paper, ra5, model)) return;
 	//every frame carries the same profile, built once
-	auto profile = std::make_shared<const std::vector<ProfileTag>>(build_profile(paper, model));
+	auto profile = std::make_shared<const std::vector<ProfileTag>>(build_profile(paper, ra5, model));
 	roll.next = 0;
 	roll.done = 0;
 	roll.total = (int32_t)paths.size();
@@ -535,15 +535,15 @@ bool write_dcp(const std::string& path, const std::vector<ProfileTag>& profile)
 	return file.good();
 }
 
-//Every paper's DCP into ./output, named as the profile, the RA5 Scans' at scans (one per paper),
-//RA5 Paper's at ra5. Imported into Lightroom, any exported DNG can switch between them.
-void write_profiles(const ScanSettings* scans, const RA5Settings& ra5)
+//Every paper's DCP into ./output, named as the profile, RA5's own at ra5. Imported into
+//Lightroom, any exported DNG can switch between them.
+void write_profiles(const RA5Settings& ra5)
 {
 	for(int32_t i = 0; i < paper_count; ++i)
 	{
 		const Paper& paper = papers[i];
-		PaperModel model;
-		if(!load_paper(paper, scans[i], ra5, model)) continue;
-		write_dcp("./output/" + profile_name(paper, model) + ".dcp", build_profile(paper, model));
+		Inverter model;
+		if(!build_paper(paper, ra5, model)) continue;
+		write_dcp("./output/" + profile_name(paper, ra5) + ".dcp", build_profile(paper, ra5, model));
 	}
 }

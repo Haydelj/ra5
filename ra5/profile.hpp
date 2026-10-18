@@ -1,6 +1,6 @@
 #pragma once
 #include "stdafx.hpp"
-#include "lut.hpp"
+#include "inverter.hpp"
 
 //The camera profile that carries a paper into Lightroom. Built once into a list of tags, so
 //the DCP and the DNG's embedded copy are written from the same values: Lightroom tells
@@ -103,20 +103,19 @@ const double xyz_to_prophoto[9] =
 	 0.0000000,  0.0000000,  1.2118128,
 };
 
-//"RA5 Kodak Endura Premier", or for the RA5 Scans and RA5 Paper, already RA5's, their settings,
-//so different curves never share a name. The DCP's file name too, so no slashes.
-std::string profile_name(const Paper& paper, const PaperModel& model)
+//The paper's name as the picker shows it. RA5's own off their defaults carry their settings
+//too, so different curves never share a name. The DCP's file name too, so no slashes.
+std::string profile_name(const Paper& paper, const RA5Settings& ra5)
 {
 	char buffer[128];
-	if(model.kind == PaperKind::scan_bw)
-		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f)", paper.name, model.scan_curve.dmax);
-	else if(model.kind == PaperKind::scan)
-		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, saturation %.2f)", paper.name,
-			model.scan_curve.dmax, model.scan_curve.saturation);
-	else if(model.kind == PaperKind::ra5_paper)
+	snprintf(buffer, sizeof(buffer), "%s", paper.name);
+	if(paper.source == Source::ra5_sub && !(ra5.sub == RA5SubSettings()))
 		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, %.0f %.0f nm, slope %.0f)", paper.name,
-			model.ra5.dmax, model.ra5.crossover.x, model.ra5.crossover.y, model.ra5.slope);
-	else snprintf(buffer, sizeof(buffer), "RA5 %s", paper.name);
+			ra5.sub.dmax, ra5.sub.crossover.x, ra5.sub.crossover.y, ra5.sub.slope);
+	if(paper.source == Source::ra5_add && !(ra5.add == RA5AddSettings()))
+		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, saturation %.2f)", paper.name, ra5.add.dmax, ra5.add.saturation);
+	if(paper.source == Source::ra5_mono && !(ra5.mono == RA5MonoSettings()))
+		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f)", paper.name, ra5.mono.dmax);
 	return buffer;
 }
 
@@ -125,10 +124,10 @@ std::string profile_name(const Paper& paper, const PaperModel& model)
 //DNG stores it at 1/16 and +3 brings it to half, Lightroom's mid grey being 0.09 against our
 //0.18. y is the print's luminance off print_stops, clamped to the lookup's range as the
 //preview is.
-std::vector<float> tone_curve(const PaperModel& paper)
+std::vector<float> tone_curve(const Inverter& paper)
 {
 	const int32_t point_count = 256;
-	const glm::vec3& luma = rec709_luma;
+	const glm::vec3& luma = rec2020_luma;
 	std::vector<float> samples;
 	for(int32_t i = 0; i < point_count; ++i)
 	{
@@ -209,9 +208,9 @@ glm::vec3 inverse_rgb_tone(const std::vector<float>& curve, glm::vec3 out)
 	return in;
 }
 
-//The print's colour, linear Rec.709 under D65, to Lightroom's linear ProPhoto, Bradford
+//The print's colour, linear Rec.2020 under D65, to Lightroom's linear ProPhoto, Bradford
 //adapted to D50. Paper white stays (1, 1, 1).
-glm::mat3 rec709_to_prophoto()
+glm::mat3 rec2020_to_prophoto()
 {
 	const glm::mat3 bradford_d65_to_d50 = glm::transpose(glm::mat3(
 		1.0478112f, 0.0228866f, -0.0501270f,
@@ -221,7 +220,7 @@ glm::mat3 rec709_to_prophoto()
 		(float)xyz_to_prophoto[0], (float)xyz_to_prophoto[1], (float)xyz_to_prophoto[2],
 		(float)xyz_to_prophoto[3], (float)xyz_to_prophoto[4], (float)xyz_to_prophoto[5],
 		(float)xyz_to_prophoto[6], (float)xyz_to_prophoto[7], (float)xyz_to_prophoto[8]));
-	return to_prophoto * bradford_d65_to_d50 * glm::inverse(xyz_to_rec709);
+	return to_prophoto * bradford_d65_to_d50 * glm::inverse(xyz_to_rec2020);
 }
 
 //The LookTable's nodes: hue, saturation, and value, sRGB encoded so they crowd into the
@@ -237,10 +236,10 @@ const int32_t look_vals = 24;
 //positive (the DNG's channels, declared ProPhoto), printed as the preview does, and moved to
 //whatever the tone curve turns into that print. A grey can't take a tint, a LookTable has no
 //hue at zero saturation, so a stock's toe tint stays in the preview.
-std::vector<float> look_table(const PaperModel& paper, const std::vector<float>& curve)
+std::vector<float> look_table(const Inverter& paper, const std::vector<float>& curve)
 {
 	std::vector<float> data(look_hues * look_sats * look_vals * 3);
-	glm::mat3 to_prophoto = rec709_to_prophoto();
+	glm::mat3 to_prophoto = rec2020_to_prophoto();
 	float black = curve[1];
 	auto encode = [](float v) { return v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1.0f / 2.4f) - 0.055f; };
 
@@ -296,18 +295,21 @@ struct ProfileTag
 
 //Everything the profile is, in one place. CameraCalibrationSignature is left out here and in
 //the DNG: a profile only binds to a file when the two match.
-std::vector<ProfileTag> build_profile(const Paper& paper, const PaperModel& model)
+//UniqueCameraModel, what binds the profiles to our DNGs, which carry it from their embedded
+//profile. Every paper prints any negative, so it's one for all, and versioned: Lightroom tells
+//profiles apart by name and contents, so when the model changes what a name prints, this moves
+//on, and old DNGs keep the profiles they were made with while new ones see only the new
+const char* camera_model = "RA5.01";
+
+std::vector<ProfileTag> build_profile(const Paper& paper, const RA5Settings& ra5, const Inverter& model)
 {
 	std::vector<float> curve = tone_curve(model);
 	std::vector<float> look = look_table(model, curve);
 	return {
-		//UniqueCameraModel, what binds the profile to our DNGs. The B&W papers' own, so Lightroom
-		//offers them only on B&W rolls' DNGs (which carry it from their embedded profile) and the
-		//colour papers only on colour ones
-		{50708, 2, paper.bw ? "RA5 B&W" : "RA5", {}},
+		{50708, 2, camera_model, {}}, //UniqueCameraModel
 		{50721, 10, "", std::vector<double>(xyz_to_prophoto, xyz_to_prophoto + 9)}, //ColorMatrix1
 		{50778, 3, "", {23}}, //CalibrationIlluminant1, D50 so nothing is adapted
-		{50936, 2, profile_name(paper, model), {}}, //ProfileName
+		{50936, 2, profile_name(paper, ra5), {}}, //ProfileName
 		{50940, 11, "", std::vector<double>(curve.begin(), curve.end())}, //ProfileToneCurve
 		{50941, 4, "", {0}}, //ProfileEmbedPolicy, allow copying
 		{50964, 10, "", std::vector<double>(prophoto_to_xyz, prophoto_to_xyz + 9)}, //ForwardMatrix1

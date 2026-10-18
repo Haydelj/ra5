@@ -77,7 +77,7 @@
     <ClInclude Include="contact_sheet.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="lut.hpp">
+    <ClInclude Include="inverter.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="raw.hpp">

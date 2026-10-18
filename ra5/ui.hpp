@@ -1,6 +1,6 @@
 #pragma once
 #include "stdafx.hpp"
-#include "lut.hpp"
+#include "inverter.hpp"
 #include "invert.hpp"
 
 //which roll is open, by its folder's name, returns the new index
@@ -31,17 +31,20 @@ int32_t browse(const std::vector<std::string>& paths, int32_t index)
 	return std::clamp(index, 0, (int32_t)paths.size() - 1);
 }
 
-void edit_invert(InvertSettings& settings)
+//bw picks the film gamma Reset goes back to
+void edit_invert(PrintSettings& settings, bool bw)
 {
 	ImGui::Begin("Image");
 	ImGui::SeparatorText("Invert");
 	if(ImGui::Button("Reset"))
 	{
 		//grey is the roll's, not a setting
-		InvertSettings reset;
+		PrintSettings reset;
 		reset.grey = settings.grey;
+		reset.film_gamma = default_film_gamma(bw);
 		settings = reset;
 	}
+	ImGui::SliderFloat("Film Gamma", &settings.film_gamma, 0.4f, 1.2f, "%.2f");
 	ImGui::SliderFloat("Exposure", &settings.exposure, -3.0f, 3.0f);
 	ImGui::SliderFloat("Contrast", &settings.contrast, -1.0f, 1.0f);
 	ImGui::SliderFloat("Temp", &settings.temp, -1.5f, 1.5f);
@@ -49,8 +52,8 @@ void edit_invert(InvertSettings& settings)
 	ImGui::End();
 }
 
-//which of lut.hpp's papers prints, of the B&W ones for a B&W roll or the colour ones for
-//colour, returns the new index. show_paper toggles the paper's window
+//which of inverter.hpp's papers prints, of those offered on a B&W roll or a colour one,
+//returns the new index. show_paper toggles the paper's window
 int32_t pick_paper(int32_t index, bool bw, bool& show_paper)
 {
 	ImGui::Begin("Image");
@@ -58,7 +61,7 @@ int32_t pick_paper(int32_t index, bool bw, bool& show_paper)
 	if(ImGui::BeginCombo("Paper", papers[index].name))
 	{
 		for(int32_t i = 0; i < paper_count; ++i)
-			if(papers[i].bw == bw && ImGui::Selectable(papers[i].name, i == index)) index = i;
+			if(offered(papers[i], bw) && ImGui::Selectable(papers[i].name, i == index)) index = i;
 		ImGui::EndCombo();
 	}
 	ImGui::Checkbox("Show Paper", &show_paper);
@@ -96,33 +99,41 @@ ExportClicks export_buttons(int32_t done, int32_t total, bool ready)
 	return clicks;
 }
 
-//The paper's window: its controls if it's RA5 Paper (ra5) or an RA5 Scan (scan, no saturation
-//for the B&W ones), and what model makes of them, each layer's curve and the dyes. The settings are held to
-//the hundredths, nm and slopes their profile names carry, so two never share a name.
-//reference is a stock's dyes drawn faint behind the paper's. open is the window's close button.
-void edit_paper(const Paper& paper, const PaperModel& model, RA5Settings& ra5, ScanSettings& scan,
-	const Dyes& reference, bool& open)
+//The paper's window: its controls if it's one of RA5's own, and what model makes of them, each
+//layer's curve and the dyes. The settings are held to the hundredths, nm and slopes their
+//profile names carry, so two never share a name. reference is a stock's dyes drawn faint
+//behind the paper's. open is the window's close button.
+void edit_paper(const Paper& paper, const Inverter& model, RA5Settings& ra5, const Dyes& reference, bool& open)
 {
 	ImGui::Begin((std::string(paper.name) + "###paper").c_str(), &open);
-	if(model.kind == PaperKind::ra5_paper)
+	if(paper.source == Source::ra5_sub)
 	{
-		if(ImGui::Button("Reset##ra5")) ra5 = RA5Settings();
-		ImGui::SliderFloat("D-max", &ra5.dmax, 1.5f, 3.0f, "%.2f");
-		ImGui::SliderFloat("Y/M Crossover", &ra5.crossover.x, 440.0f, 540.0f, "%.0f nm");
-		ImGui::SliderFloat("M/C Crossover", &ra5.crossover.y, 550.0f, 650.0f, "%.0f nm");
+		RA5SubSettings& sub = ra5.sub;
+		if(ImGui::Button("Reset##sub")) sub = RA5SubSettings();
+		ImGui::SliderFloat("D-max", &sub.dmax, 1.5f, 3.0f, "%.2f");
+		ImGui::SliderFloat("Y/M Crossover", &sub.crossover.x, 440.0f, 540.0f, "%.0f nm");
+		ImGui::SliderFloat("M/C Crossover", &sub.crossover.y, 550.0f, 650.0f, "%.0f nm");
 		//log, a slope matters by its ratio
-		ImGui::SliderFloat("Slope", &ra5.slope, 10.0f, 200.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
-		ra5.dmax = roundf(ra5.dmax * 100.0f) * 0.01f;
-		ra5.crossover = glm::round(ra5.crossover);
-		ra5.slope = roundf(ra5.slope);
+		ImGui::SliderFloat("Slope", &sub.slope, 10.0f, 200.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+		sub.dmax = roundf(sub.dmax * 100.0f) * 0.01f;
+		sub.crossover = glm::round(sub.crossover);
+		sub.slope = roundf(sub.slope);
 	}
-	else if(model.kind == PaperKind::scan || model.kind == PaperKind::scan_bw)
+	if(paper.source == Source::ra5_add)
 	{
-		if(ImGui::Button("Reset##scan")) scan = ScanSettings();
-		ImGui::SliderFloat("D-max", &scan.dmax, 1.5f, 3.0f, "%.2f");
-		if(model.kind == PaperKind::scan) ImGui::SliderFloat("Saturation", &scan.saturation, 0.0f, 2.0f, "%.2f");
-		scan.saturation = roundf(scan.saturation * 100.0f) / 100.0f;
-		scan.dmax = roundf(scan.dmax * 100.0f) / 100.0f;
+		RA5AddSettings& add = ra5.add;
+		if(ImGui::Button("Reset##add")) add = RA5AddSettings();
+		ImGui::SliderFloat("D-max", &add.dmax, 1.5f, 3.0f, "%.2f");
+		ImGui::SliderFloat("Saturation", &add.saturation, 0.0f, 2.0f, "%.2f");
+		add.saturation = roundf(add.saturation * 100.0f) / 100.0f;
+		add.dmax = roundf(add.dmax * 100.0f) / 100.0f;
+	}
+	if(paper.source == Source::ra5_mono)
+	{
+		RA5MonoSettings& mono = ra5.mono;
+		if(ImGui::Button("Reset##mono")) mono = RA5MonoSettings();
+		ImGui::SliderFloat("D-max", &mono.dmax, 1.5f, 3.0f, "%.2f");
+		mono.dmax = roundf(mono.dmax * 100.0f) / 100.0f;
 	}
 
 	ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -131,8 +142,9 @@ void edit_paper(const Paper& paper, const PaperModel& model, RA5Settings& ra5, S
 	const ImU32 axis = IM_COL32(96, 96, 96, 255);
 	const ImU32 colors[3] = {IM_COL32(60, 210, 230, 255), IM_COL32(225, 70, 200, 255), IM_COL32(235, 215, 60, 255)};
 	const ImU32 neutral = IM_COL32(220, 220, 220, 255);
-	//one image, no layers: the silver papers and the scans, whose channels share the curve
-	bool one_curve = model.kind != PaperKind::stock && model.kind != PaperKind::ra5_paper;
+	//one image, no layers to tell apart: the curves all one (the B&W papers), or no dyes
+	bool one_curve = model.render == Render::additive || std::all_of(model.curves.begin(), model.curves.end(),
+		[](glm::vec3 c) { return c.x == c.y && c.y == c.z; });
 
 	//each layer's density against scene stops from mid grey, shadows on the left
 	ImGui::SeparatorText("Transfer Curve");
@@ -172,7 +184,7 @@ void edit_paper(const Paper& paper, const PaperModel& model, RA5Settings& ra5, S
 	}
 
 	//the dyes, density against wavelength 380 to 780 nm, each scaled to peak at 1. Where they
-	//overlap is the crosstalk. The silver and the scans have none
+	//overlap is the crosstalk. The B&W papers and the additive ones have none
 	if(!one_curve)
 	{
 		ImGui::SeparatorText("Dyes");
@@ -204,7 +216,7 @@ void edit_paper(const Paper& paper, const PaperModel& model, RA5Settings& ra5, S
 			}
 		};
 		plot(reference, faint, 1.0f);
-		plot(model.dyes, colors, 1.5f);
+		plot(model.dye_spectra, colors, 1.5f);
 	}
 	ImGui::End();
 }

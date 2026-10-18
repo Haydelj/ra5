@@ -16,7 +16,7 @@ set(Header_Files
     "imstb_textedit.h"
     "imstb_truetype.h"
     "invert.hpp"
-    "lut.hpp"
+    "inverter.hpp"
     "profile.hpp"
     "raw.hpp"
     "roll.hpp"

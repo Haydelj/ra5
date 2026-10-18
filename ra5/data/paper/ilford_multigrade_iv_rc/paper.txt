@@ -1,0 +1,2 @@
+curve density_curve_2.csv
+negative_gamma 0.9
