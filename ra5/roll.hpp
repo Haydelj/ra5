@@ -35,35 +35,72 @@ void open_roll(Roll& roll, const std::string& folder)
 	start_contact_sheet(roll.sheet, roll.paths);
 }
 
-//The roll's grey, what the scan reads where the positive is mid grey: the roll's average, per
-//channel, the mean log of every thumbnail's pixels, so the roll on average prints grey, which
-//is its exposure and white balance both, and the scanner's own exposure, which it picks per
-//session and doesn't record, divides out. The darkest and brightest tenth of each channel
-//are left out: the film holder, clipped highlights and the rebate aren't picture. The same
-//under Status M, whose matrix maps a mean of zero density to zero. B&W grey. False until the
-//sheet is done.
+//The roll's grey, what the scan reads where the positive is mid grey, so the roll prints at a
+//meter's exposure and a white balance both, and the scanner's own exposure, which it picks per
+//session and doesn't record, divides out. The darkest and brightest tenth of the thumbnails'
+//pixels (by their channels' sum, so the same pixels in each) are left out: the film holder,
+//clipped highlights and the rebate aren't picture. The balance is each channel's mean log of
+//the rest, then moved until the near neutral pixels average neutral (grey world on them only,
+//weighted by their chroma against neutral_chroma), so a roll of forest, desert or tungsten
+//light isn't balanced away to grey; the exposure then puts their positive's arithmetic mean at
+//grey, as a meter does,
+//not the geometric mean, which sits lower the more contrasty the roll (a third of a stop to a
+//stop on ours, at film gamma 0.6). The positive is taken at the roll's default film gamma, so
+//Film Gamma pivots on this grey. The same under Status M, whose matrix maps a mean of zero
+//density to zero. B&W grey. False until the sheet is done.
+//how far from neutral a pixel's positive counts, natural log, about a third of a stop
+const float neutral_chroma = 0.2f;
+
 bool measure_grey(const ContactSheet& sheet, glm::vec3& out)
 {
-	std::vector<float> logs[3];
+	std::vector<glm::vec3> logs;
+	bool bw = false;
 	for(const std::shared_future<Image>& future : sheet.images)
 	{
 		if(!is_ready(future)) return false;
 		const Image& image = future.get();
+		bw = image.channels == 1;
 		for(size_t i = 0; i < (size_t)image.width * image.height; ++i)
+		{
+			glm::vec3 pixel;
 			for(uint32_t c = 0; c < 3; ++c)
-				logs[c].push_back(logf(std::max((float)image.pixels[i * image.channels + std::min(c, image.channels - 1)], 1.0f) / 65535.0f));
+				pixel[c] = logf(std::max((float)image.pixels[i * image.channels + std::min(c, image.channels - 1)], 1.0f) / 65535.0f);
+			logs.push_back(pixel);
+		}
 	}
-	if(logs[0].empty()) return false;
+	if(logs.empty()) return false;
 
-	for(uint32_t c = 0; c < 3; ++c)
+	std::sort(logs.begin(), logs.end(), [](glm::vec3 a, glm::vec3 b) { return a.x + a.y + a.z < b.x + b.y + b.z; });
+	size_t lo = logs.size() / 10, hi = logs.size() - lo;
+	glm::dvec3 sum(0.0);
+	for(size_t i = lo; i < hi; ++i) sum += glm::dvec3(logs[i]);
+	glm::vec3 log_grey = glm::vec3(sum / (double)(hi - lo));
+
+	float gamma = default_film_gamma(bw);
+	//each pass weighs every pixel by how near neutral its positive is from the balance so far
+	for(int32_t pass = 0; pass < 4; ++pass)
 	{
-		std::vector<float>& values = logs[c];
-		std::sort(values.begin(), values.end());
-		size_t lo = values.size() / 10, hi = values.size() - lo;
-		double sum = 0.0;
-		for(size_t i = lo; i < hi; ++i) sum += values[i];
-		out[c] = expf((float)(sum / (double)(hi - lo)));
+		glm::dvec3 chroma_sum(0.0);
+		double weight_sum = 0.0;
+		for(size_t i = lo; i < hi; ++i)
+		{
+			glm::vec3 positive = -(logs[i] - log_grey) / gamma;
+			glm::vec3 chroma = positive - (positive.x + positive.y + positive.z) / 3.0f;
+			double weight = exp(-glm::dot(chroma, chroma) / (2.0f * neutral_chroma * neutral_chroma));
+			chroma_sum += weight * glm::dvec3(chroma);
+			weight_sum += weight;
+		}
+		log_grey -= gamma * glm::vec3(chroma_sum / weight_sum);
 	}
+
+	double mean = 0.0;
+	for(size_t i = lo; i < hi; ++i)
+	{
+		glm::vec3 positive = glm::exp(-(logs[i] - log_grey) / gamma);
+		mean += (positive.x + positive.y + positive.z) / 3.0f;
+	}
+	mean /= (double)(hi - lo);
+	out = glm::exp(log_grey) * powf((float)mean, -gamma);
 	return true;
 }
 

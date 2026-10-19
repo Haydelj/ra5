@@ -343,6 +343,32 @@ glm::mat3 equal_rows(glm::vec3 weights)
 	return glm::mat3(glm::vec3(weights.x), glm::vec3(weights.y), glm::vec3(weights.z));
 }
 
+//RA5 Mono's films and lens filters, as the weights of the negative's red, green and blue
+//densities that expose its one layer. Each is an idealised B&W film under daylight, flat from
+//400 nm to its red edge, through a Wratten filter (logistic edges at 0.12/nm), least squares
+//fitted as a sum of Portra 400's layers (each to a grey's exposure), negative weights dropped:
+//Ortho to 580 nm, Ortho-pan to 620, Pan to 660, the filters on Pan (Yellow 8 above 470 nm,
+//Orange 21 above 550, Red 25 above 590, Green 58 500 to 585, Blue 47 below 495). Ortho-pan lands
+//beside Portra B&W's own (0.13/0.51/0.35). A B&W roll's channels are equal, so none of them
+//matter there. Pan also exposes the silver papers on a colour roll.
+struct MonoFilter
+{
+	const char* name;
+	glm::vec3 weights;
+};
+const MonoFilter mono_filters[] = {
+	{"Pan", {0.26f, 0.42f, 0.32f}},
+	{"Ortho-pan", {0.14f, 0.50f, 0.36f}},
+	{"Ortho", {0.01f, 0.56f, 0.43f}},
+	{"Red", {1.0f, 0.0f, 0.0f}},
+	{"Orange", {0.67f, 0.33f, 0.0f}},
+	{"Yellow", {0.38f, 0.60f, 0.02f}},
+	{"Green", {0.05f, 0.95f, 0.0f}},
+	{"Blue", {0.0f, 0.09f, 0.91f}},
+};
+const int32_t mono_filter_count = sizeof(mono_filters) / sizeof(mono_filters[0]);
+const int32_t mono_pan = 0;
+
 //How finely every paper's curves are sampled, and how far either side of each layer's grey,
 //in log E: past anything a print reaches (the LUT's 10 stops are 1.8 through a 0.6 negative).
 //Odd, so the middle sample is grey itself.
@@ -361,6 +387,9 @@ struct Inverter
 	//shared
 	Render render = Render::subtractive;
 	glm::mat3 m_to_sense = glm::mat3(1.0f); //Status M density to layer log E, rows summing to 1
+	//which of mono_filters m_to_sense is, for a one-layer paper that takes one (RA5 Mono, the
+	//silver papers), -1 for one exposed through its own sensitivity, or a colour paper
+	int32_t filter = -1;
 	//log E from each layer's grey, -curve_reach to curve_reach: dye amount, or density for
 	//additive, the middle sample the layer's share of a neutral mid grey
 	std::array<glm::vec3, curve_size> curves;
@@ -373,11 +402,21 @@ struct Inverter
 	//how much brighter the print is shown, its aim grey to 18%, for a print film printed to a
 	//lab's aim (see view_print), 1 for paper
 	float view_gain = 1.0f;
+	//where view_print's roll-off starts, a fraction of white
+	float view_rolloff = 0.6f;
 
 	//additive
 	glm::mat3 primaries = glm::mat3(1.0f); //linear Rec.2020, a column per channel, summing to white
 	float saturation = 1.0f;
 };
+
+//A one-layer paper exposed through mono_filters[filter].
+void set_filter(Inverter& out, int32_t filter)
+{
+	glm::vec3 weights = mono_filters[filter].weights;
+	out.filter = filter;
+	out.m_to_sense = equal_rows(weights / (weights.x + weights.y + weights.z));
+}
 
 //The curves at log E from grey, per layer, between their samples, held past the ends.
 glm::vec3 sample_curves(const std::array<glm::vec3, curve_size>& curves, glm::vec3 log_e)
@@ -412,16 +451,16 @@ glm::vec3 linear_to_negative(glm::vec3 linear, float gamma)
 	return glm::pow(linear / 0.18f, glm::vec3(-gamma));
 }
 
-//The print as the eye adapted to it sees it: scaled by gain, then above a knee rolled off
+//The print as the eye adapted to it sees it: scaled by gain, then above rolloff (a fraction of
+//white) rolled off
 //toward white, so a print shown brighter than paper keeps its highlights instead of clipping.
-//Slope 1 through the knee, nothing passes 1.
-glm::vec3 view_print(glm::vec3 print, float gain)
+//Slope 1 where it starts, nothing passes 1. A lower rolloff starts sooner and is softer.
+glm::vec3 view_print(glm::vec3 print, float gain, float rolloff)
 {
 	if(gain == 1.0f) return print;
-	const float knee = 0.6f;
 	glm::vec3 out = print * gain;
 	for(int32_t k = 0; k < 3; ++k)
-		if(out[k] > knee) out[k] = knee + (1.0f - knee) * (1.0f - expf(-(out[k] - knee) / (1.0f - knee)));
+		if(out[k] > rolloff) out[k] = rolloff + (1.0f - rolloff) * (1.0f - expf(-(out[k] - rolloff) / (1.0f - rolloff)));
 	return out;
 }
 
@@ -443,7 +482,7 @@ glm::vec3 print_negative(const Inverter& inverter, glm::vec3 negative)
 	glm::vec3 log_e = inverter.m_to_sense * (glm::log(negative) / logf(10.0f));
 	glm::vec3 amount = sample_curves(inverter.curves, log_e);
 	if(inverter.render == Render::subtractive)
-		return view_print(render_dyes(inverter.dye_spectra, amount), inverter.view_gain);
+		return view_print(render_dyes(inverter.dye_spectra, amount), inverter.view_gain, inverter.view_rolloff);
 	return render_primaries(inverter, amount);
 }
 
@@ -653,7 +692,7 @@ void aim_dmax(Inverter& out, glm::vec3 aim)
 //  curve <file>          a one-layer paper's characteristic curve (silver, or Portra B&W's
 //                        green), printed neutral; without it the folder is a colour stock
 //  sensitivity <file>    a one-layer paper's log10 sensitivity, which the negative exposes it
-//                        through; without it the negative's luma does
+//                        through; without it RA5 Mono's Pan (mono_filters)
 //  grey_scale <folder>   for a stock with dyes and sensitivities but no characteristic curves:
 //                        another stock under data/paper whose neutral grey scale stands in
 //  dmax_aim <r> <g> <b>  a Status A black to print, for a stock whose borrowed curves would
@@ -701,7 +740,8 @@ bool load_paper(const std::filesystem::path& folder, Inverter& out)
 		Trace trace;
 		if(!load_silver_trace(dir / options.curve, trace)) return false;
 		out.dye_spectra = neutral_dyes();
-		out.m_to_sense = options.sensitivity.empty() ? equal_rows(rec2020_luma) : status_m_to_layer(dir / options.sensitivity);
+		if(options.sensitivity.empty()) set_filter(out, mono_pan);
+		else out.m_to_sense = status_m_to_layer(dir / options.sensitivity);
 		fill_curves(trace, glm::vec3(0.0f), out);
 		return true;
 	}
@@ -807,20 +847,25 @@ struct RA5AddSettings
 	float saturation = 1.0f;
 };
 
-//RA5 Mono, the same tanh on one channel, exposed through Portra B&W's panchromatic
-//sensitivity, printed neutral: Portra B&W made analytic, for colour and B&W rolls alike.
+//RA5 Mono, the same tanh on one channel, exposed through one of mono_filters, printed neutral,
+//for colour and B&W rolls alike.
 struct RA5MonoSettings
 {
 	float dmax = 2.6f;
 };
 
-//All of RA5's analytic papers' settings, held to the hundredths, nm and slopes their profile
-//names carry, so two different never share a name.
+//All of RA5's analytic papers' settings, the roll-off of the print films' view (view_print, only
+//those printed to a lab's aim have one) and the film/filter of the one-layer papers that take
+//one (Inverter::filter), held to the hundredths, nm and slopes their profile names carry, so
+//two different never share a name.
+const float default_view_rolloff = 0.6f;
 struct RA5Settings
 {
 	RA5SubSettings sub;
 	RA5AddSettings add;
 	RA5MonoSettings mono;
+	float view_rolloff = default_view_rolloff;
+	int32_t filter = mono_pan;
 };
 
 bool operator==(const RA5SubSettings& a, const RA5SubSettings& b)
@@ -907,7 +952,7 @@ void build_ra5_add(const RA5AddSettings& settings, Inverter& out)
 void build_ra5_mono(const RA5MonoSettings& settings, Inverter& out)
 {
 	out.render = Render::additive;
-	out.m_to_sense = status_m_to_layer(paper_data_dir / "kodak_portra_bw" / "log_sensitivity.csv");
+	set_filter(out, mono_pan);
 	for(int32_t i = 0; i < curve_size; ++i)
 		out.curves[i] = glm::vec3(scan_density(settings.dmax, scan_gamma, out.negative_gamma, curve_log_e(i)));
 }
@@ -965,12 +1010,14 @@ bool build_paper(const Paper& paper, const RA5Settings& ra5, Inverter& out)
 	out = Inverter();
 	switch(paper.source)
 	{
-		case Source::folder: return load_paper(paper.folder, out);
-		case Source::ra5_sub: build_ra5_sub(ra5.sub, out); return true;
-		case Source::ra5_add: build_ra5_add(ra5.add, out); return true;
-		case Source::ra5_mono: build_ra5_mono(ra5.mono, out); return true;
+		case Source::folder: if(!load_paper(paper.folder, out)) return false; break;
+		case Source::ra5_sub: build_ra5_sub(ra5.sub, out); break;
+		case Source::ra5_add: build_ra5_add(ra5.add, out); break;
+		case Source::ra5_mono: build_ra5_mono(ra5.mono, out); break;
 	}
-	return false;
+	if(out.view_gain != 1.0f) out.view_rolloff = ra5.view_rolloff;
+	if(out.filter >= 0) set_filter(out, ra5.filter);
+	return true;
 }
 
 //Whether a paper's settings differ between a and b, so it needs rebuilding.

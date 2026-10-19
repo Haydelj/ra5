@@ -1,2 +1,2 @@
-curve density_curve_2.csv
+curve density_curve_2_smooth.csv
 negative_gamma 0.9

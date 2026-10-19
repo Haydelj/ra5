@@ -88,13 +88,22 @@ int main()
         papers_picked[mono] = pick_paper(papers_picked[mono], mono, show_paper);
         int32_t paper = papers_picked[mono];
         if(show_paper) edit_paper(papers[paper], models[paper], ra5, endura_dyes, show_paper);
-        //RA5's own rebuilt and rebaked as their settings move
+        //RA5's own rebuilt and rebaked as their settings move, and the print films' view roll-off
+        //and the one-layer papers' film/filter, set on the model without reloading its data
         for(int32_t i = 0; i < paper_count; ++i)
-            if(settings_changed(papers[i], ra5, baked) && build_paper(papers[i], ra5, models[i]))
+        {
+            bool rebuild = settings_changed(papers[i], ra5, baked);
+            if(rebuild && !build_paper(papers[i], ra5, models[i])) continue;
+            bool rolloff = models[i].view_gain != 1.0f && models[i].view_rolloff != ra5.view_rolloff;
+            if(rolloff) models[i].view_rolloff = ra5.view_rolloff;
+            bool filter = models[i].filter >= 0 && models[i].filter != ra5.filter;
+            if(filter) set_filter(models[i], ra5.filter);
+            if(rebuild || rolloff || filter)
             {
                 glDeleteTextures(1, &paper_luts[i]);
                 paper_luts[i] = upload_lut(bake_lut(models[i]));
             }
+        }
         baked = ra5;
         finish_roll_export(roll_export);
         ExportClicks export_clicks = export_buttons(roll_export.done, roll_running(roll_export) ? roll_export.total : 0, roll.measured);

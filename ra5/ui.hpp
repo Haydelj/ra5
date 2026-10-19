@@ -105,6 +105,12 @@ ExportClicks export_buttons(int32_t done, int32_t total, bool ready)
 void edit_paper(const Paper& paper, const Inverter& model, RA5Settings& ra5, const Dyes& reference, bool& open)
 {
 	ImGui::Begin((std::string(paper.name) + "###paper").c_str(), &open);
+	if(model.view_gain != 1.0f)
+	{
+		if(ImGui::Button("Reset##view")) ra5.view_rolloff = default_view_rolloff;
+		ImGui::SliderFloat("Roll-off", &ra5.view_rolloff, 0.3f, 0.95f, "%.2f");
+		ra5.view_rolloff = roundf(ra5.view_rolloff * 100.0f) / 100.0f;
+	}
 	if(paper.source == Source::ra5_sub)
 	{
 		RA5SubSettings& sub = ra5.sub;
@@ -133,6 +139,17 @@ void edit_paper(const Paper& paper, const Inverter& model, RA5Settings& ra5, con
 		if(ImGui::Button("Reset##mono")) mono = RA5MonoSettings();
 		ImGui::SliderFloat("D-max", &mono.dmax, 1.5f, 3.0f, "%.2f");
 		mono.dmax = roundf(mono.dmax * 100.0f) / 100.0f;
+	}
+	if(model.filter >= 0)
+	{
+		if(ImGui::BeginCombo("Film/Filter", mono_filters[ra5.filter].name))
+		{
+			for(int32_t i = 0; i < mono_filter_count; ++i)
+				if(ImGui::Selectable(mono_filters[i].name, i == ra5.filter)) ra5.filter = i;
+			ImGui::EndCombo();
+		}
+		//the weights the paper is exposed by, on the negative's red, green and blue densities
+		ImGui::Text("Weights R %.2f  G %.2f  B %.2f", model.m_to_sense[0].x, model.m_to_sense[1].x, model.m_to_sense[2].x);
 	}
 
 	ImDrawList* draw = ImGui::GetWindowDrawList();

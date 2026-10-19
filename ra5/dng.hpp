@@ -544,6 +544,6 @@ void write_profiles(const RA5Settings& ra5)
 		const Paper& paper = papers[i];
 		Inverter model;
 		if(!build_paper(paper, ra5, model)) continue;
-		write_dcp("./output/" + profile_name(paper, ra5) + ".dcp", build_profile(paper, ra5, model));
+		write_dcp("./output/" + profile_name(paper, ra5, model) + ".dcp", build_profile(paper, ra5, model));
 	}
 }

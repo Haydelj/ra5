@@ -105,10 +105,12 @@ const double xyz_to_prophoto[9] =
 
 //The paper's name as the picker shows it. RA5's own off their defaults carry their settings
 //too, so different curves never share a name. The DCP's file name too, so no slashes.
-std::string profile_name(const Paper& paper, const RA5Settings& ra5)
+std::string profile_name(const Paper& paper, const RA5Settings& ra5, const Inverter& model)
 {
 	char buffer[128];
 	snprintf(buffer, sizeof(buffer), "%s", paper.name);
+	if(model.view_gain != 1.0f && ra5.view_rolloff != default_view_rolloff)
+		snprintf(buffer, sizeof(buffer), "%s (roll-off %.2f)", paper.name, ra5.view_rolloff);
 	if(paper.source == Source::ra5_sub && !(ra5.sub == RA5SubSettings()))
 		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, %.0f %.0f nm, slope %.0f)", paper.name,
 			ra5.sub.dmax, ra5.sub.crossover.x, ra5.sub.crossover.y, ra5.sub.slope);
@@ -116,7 +118,9 @@ std::string profile_name(const Paper& paper, const RA5Settings& ra5)
 		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, saturation %.2f)", paper.name, ra5.add.dmax, ra5.add.saturation);
 	if(paper.source == Source::ra5_mono && !(ra5.mono == RA5MonoSettings()))
 		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f)", paper.name, ra5.mono.dmax);
-	return buffer;
+	std::string name = buffer;
+	if(model.filter >= 0 && ra5.filter != mono_pan) name += std::string(" (") + mono_filters[ra5.filter].name + ")";
+	return name;
 }
 
 //The paper's grey scale as a ProfileToneCurve, a flat list of (x, y) pairs. The curve sees
@@ -309,7 +313,7 @@ std::vector<ProfileTag> build_profile(const Paper& paper, const RA5Settings& ra5
 		{50708, 2, camera_model, {}}, //UniqueCameraModel
 		{50721, 10, "", std::vector<double>(xyz_to_prophoto, xyz_to_prophoto + 9)}, //ColorMatrix1
 		{50778, 3, "", {23}}, //CalibrationIlluminant1, D50 so nothing is adapted
-		{50936, 2, profile_name(paper, ra5), {}}, //ProfileName
+		{50936, 2, profile_name(paper, ra5, model), {}}, //ProfileName
 		{50940, 11, "", std::vector<double>(curve.begin(), curve.end())}, //ProfileToneCurve
 		{50941, 4, "", {0}}, //ProfileEmbedPolicy, allow copying
 		{50964, 10, "", std::vector<double>(prophoto_to_xyz, prophoto_to_xyz + 9)}, //ForwardMatrix1
