@@ -1,0 +1,3 @@
+e-4021 september 2009. log_sensitivity_{r,g,b} re-read from the vector paths of E-4021 (October 2003 revision, page 10): the earlier read had the wavelength axis wrong, putting green and blue 40 nm short of the sheet (peaks now 700, 547, 471 nm, as Endura Premier's).
+
+Not offered in RA5: a portrait paper, its contrast at grey 1.55 against about 2 for every paper offered, so it sat in the list as the odd one out. Raised to 2 (negative_gamma 0.776) it no longer printed as itself; Film Gamma about 0.46 gives that look from the real data. Bringing it back is moving this folder into data/paper and its line in papers[] (Kind::paper).

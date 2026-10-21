@@ -111,13 +111,14 @@ std::string profile_name(const Paper& paper, const RA5Settings& ra5, const Inver
 	snprintf(buffer, sizeof(buffer), "%s", paper.name);
 	if(model.view_gain != 1.0f && ra5.view_rolloff != default_view_rolloff)
 		snprintf(buffer, sizeof(buffer), "%s (roll-off %.2f)", paper.name, ra5.view_rolloff);
-	if(paper.source == Source::ra5_sub && !(ra5.sub == RA5SubSettings()))
-		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, separation %.0f)", paper.name, ra5.sub.dmax, ra5.sub.slope);
+	if(paper.source == Source::ra5_sub && (ra5.sub.dmax != RA5SubSettings().dmax || ra5.sub.saturation != RA5SubSettings().saturation))
+		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, saturation %+.2f)", paper.name, ra5.sub.dmax, ra5.sub.saturation);
 	if(paper.source == Source::ra5_add && !(ra5.add == RA5AddSettings()))
 		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f, saturation %.2f)", paper.name, ra5.add.dmax, ra5.add.saturation);
 	if(paper.source == Source::ra5_mono && !(ra5.mono == RA5MonoSettings()))
 		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f)", paper.name, ra5.mono.dmax);
 	std::string name = buffer;
+	if(paper.source == Source::ra5_sub && ra5.sub.cool_shadows) name += " (cool shadows)";
 	if(model.filter >= 0 && ra5.filter != mono_pan) name += std::string(" (") + mono_filters[ra5.filter].name + ")";
 	return name;
 }

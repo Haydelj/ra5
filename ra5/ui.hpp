@@ -59,8 +59,15 @@ int32_t pick_paper(int32_t index, bool bw, bool& show_paper)
 	ImGui::SeparatorText("Paper");
 	if(ImGui::BeginCombo("Paper", papers[index].name))
 	{
+		//a line between kinds
+		int32_t last = -1;
 		for(int32_t i = 0; i < paper_count; ++i)
-			if(offered(papers[i], bw) && ImGui::Selectable(papers[i].name, i == index)) index = i;
+		{
+			if(!offered(papers[i], bw)) continue;
+			if(last >= 0 && papers[last].kind != papers[i].kind) ImGui::Separator();
+			if(ImGui::Selectable(papers[i].name, i == index)) index = i;
+			last = i;
+		}
 		ImGui::EndCombo();
 	}
 	ImGui::Checkbox("Show Paper", &show_paper);
@@ -115,14 +122,12 @@ void edit_paper(const Paper& paper, const Inverter& model, RA5Settings& ra5, con
 	{
 		RA5SubSettings& sub = ra5.sub;
 		if(ImGui::Button("Reset##sub")) sub = RA5SubSettings();
-		//above 1.5 / ra5_sub_black's least, where that layer's grey would pass its middle
-		ImGui::SliderFloat("D-max", &sub.dmax, 1.7f, 3.0f, "%.2f");
-		//log, a slope matters by its ratio
-		ImGui::SliderFloat("Separation", &sub.slope, 10.0f, 200.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
-		sub.dmax = roundf(sub.dmax * 100.0f) * 0.01f;
-		glm::vec3 layers = sub.dmax * ra5_sub_black;
-		ImGui::Text("Layers C %.2f  M %.2f  Y %.2f", layers.x, layers.y, layers.z);
-		sub.slope = roundf(sub.slope);
+		ImGui::SliderFloat("D-max", &sub.dmax, 1.6f, 3.0f, "%.2f");
+		//interimage, 0 the clean read
+		ImGui::SliderFloat("Saturation", &sub.saturation, -0.5f, 1.0f, "%+.2f");
+		ImGui::Checkbox("Cool shadows", &sub.cool_shadows);
+		sub.dmax = roundf(sub.dmax * 100.0f) / 100.0f;
+		sub.saturation = roundf(sub.saturation * 100.0f) / 100.0f;
 	}
 	if(paper.source == Source::ra5_add)
 	{

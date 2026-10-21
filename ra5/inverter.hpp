@@ -254,12 +254,12 @@ glm::vec3 render_dyes(const Dyes& dyes, glm::vec3 amount)
 	return (xyz_to_rec2020 * xyz) / white;
 }
 
-//The dye amounts that print a neutral mid grey, the printer's filtration. Equal densities
-//aren't neutral to the eye, so this is solved for. Newton in log, where the render is close
-//to linear in the amounts.
-glm::vec3 solve_grey_dyes(const Dyes& dyes, glm::vec3 guess)
+//The dye amounts that print a neutral mid grey (or any colour near one, grey, linear
+//Rec.2020), the printer's filtration. Equal densities aren't neutral to the eye, so this is
+//solved for. Newton in log, where the render is close to linear in the amounts.
+glm::vec3 solve_grey_dyes(const Dyes& dyes, glm::vec3 guess, glm::vec3 grey = glm::vec3(0.18f))
 {
-	const glm::vec3 target(logf(0.18f));
+	const glm::vec3 target = glm::log(grey);
 	glm::vec3 amount = guess;
 	for(int32_t iteration = 0; iteration < 20; ++iteration)
 	{
@@ -812,18 +812,26 @@ float scan_density(float dmax, float gamma, float negative_gamma, float log_e)
 //Multigrade (a tanh fit to its grade 2, 1.371 against a 0.6 negative) comes to 2.06
 const float scan_gamma = 2.0f;
 
-//RA5 Subtractive, RA5's analytic dye paper, a proof of concept, and its two controls, what real
-//dyes can't do: a D-max past any paper's, and the separation, the dyes' slope (steeper overlaps
-//less, the crosstalk that desaturates, so no saturation slider). Every layer's curve is
-//scan_density at scan_gamma to dmax times its share of ra5_sub_black, in units of the layer's
-//share of the neutral grey, so equal densities are neutral. The dyes are crossover_dyes at
-//ra5_crossover and the slope.
+//RA5 Subtractive, RA5's analytic dye paper, built from what a perfect paper would be rather
+//than from real ones. It reads the negative cleanly, its layers each seeing one of the
+//negative's dyes (an identity matrix, no crosstalk muting colour before a dye forms);
+//saturation is an interimage effect, each layer's exposure pushed from the three's mean by
+//saturation (rows still summing to 1, so neutrals can't move), as a negative's DIR couplers do
+//(real papers have next to none), apart from the dyes, and the curves' toe and shoulder pull
+//the layers back together, so chroma tapers toward white and black as a print's does; the dyes
+//are crossover_dyes at ra5_crossover and ra5_slope; and it prints neutral at every density,
+//each sample's dye amounts solved for a neutral of that density (solve_grey_dyes), not one grey
+//balanced and the black fixed after. The tone is the tanh at scan_gamma to dmax, in visual
+//density. Neutral within 0.01 a* b* from black to white. At saturation 0, the clean read, its
+//chart is a little richer than Endura's (chroma 1.10 of it, hue rms 4.6 degrees from it).
+//Cool shadows tints the solve's target toward cool_black from grey down.
 struct RA5SubSettings
 {
-	float dmax = 2.6f; //the layers' mean
-	float slope = 32.0f;
+	float dmax = 2.6f;
+	float saturation = 0.0f;
+	bool cool_shadows = false;
 };
-//The dyes' crossovers, Y/M and M/C in nm, with the slope's default a least squares fit (400 to
+//The dyes' crossovers, Y/M and M/C in nm, and their slope, a least squares fit (400 to
 //700 nm, each dye to its peak, ra5_mc_bias held) to the mean of Endura Premier's and Crystal
 //Archive Type II's dyes, a paper between the two. Printing the ColorChecker's spectra through
 //Portra 400's sensitivities against the chart's own colours it lands between them on hue (rms
@@ -833,12 +841,12 @@ struct RA5SubSettings
 //layer's tanh to its layer and the dyes to its print, it came within mean dE 3.1 of it at 490
 //and 584 nm, slope 24: an analytic Endura, which Endura already is.
 const glm::vec2 ra5_crossover(495.0f, 586.0f);
-//Each layer's D-max over the mean, C, M, Y: equal D-maxes print a red-magenta black (a* +0.8 at
-//-6 stops), the deep red past cyan's cut and the dyes' overlap not balanced there as at grey.
-//Fitted at 2.6 for a black halfway from neutral to Endura's (a* -0.7, b* -1.0; Endura's own,
-//-1.4 -2.0, and Endura's and Crystal Archive's mean, -0.8 -2.7, left the shadows cool). A
-//lighter D-max shows the tint more, as a paper's would (a* -3.0, b* -2.4 at 2.0).
-const glm::vec3 ra5_sub_black(1.087f, 0.960f, 0.953f);
+const float ra5_slope = 32.0f;
+//Cool shadows' black, log Rec.2020 over its luma: the earlier RA5 Subtractive's black (its
+//layers balanced for one halfway from neutral to Endura's, a* -0.7, b* -1.0 at 2.6; equal
+//D-maxes had printed red-magenta). That tint grew from grey as about the square of the way to
+//D-max (0.11 of it at 1.44, 0.46 at 2.05; t^2 gives 0.15 and 0.52), and so does this.
+const glm::vec3 cool_black(-0.185f, 0.044f, 0.210f);
 //Where yellow's short side and cyan's long side are cut, in nm: Endura Premier's yellow and
 //cyan fall to half their peak there (390, its sheet 0.59 at 400, and 695)
 const glm::vec2 ra5_cuts(390.0f, 695.0f);
@@ -881,7 +889,7 @@ struct RA5Settings
 
 bool operator==(const RA5SubSettings& a, const RA5SubSettings& b)
 {
-	return a.dmax == b.dmax && a.slope == b.slope;
+	return a.dmax == b.dmax && a.saturation == b.saturation && a.cool_shadows == b.cool_shadows;
 }
 bool operator==(const RA5AddSettings& a, const RA5AddSettings& b)
 {
@@ -917,10 +925,10 @@ Dyes crossover_dyes(glm::vec2 crossover, float slope, glm::vec2 cuts)
 //RA5 Additive's primaries' chromaticities, CIE xy, fitted (Nelder-Mead) so it prints as close
 //to RA5 Subtractive at its defaults as an additive print can: on the ColorChecker's spectra
 //through Portra 400's sensitivities and a grid of colours 2 stops either side of grey, mean
-//dE 9.9 (Endura Premier's primaries, turned and desaturated as before, 12.5), and on the
-//chart's colours hue rms 5.8 degrees from Subtractive's at chroma 1.01 of it. What's left is
+//dE 9.1 (the primaries fitted to the earlier RA5 Subtractive, 10.2), and on the chart's
+//colours hue rms 5.0 degrees from Subtractive's at chroma 1.01 of it. What's left is
 //lightness: dye density darkens a saturated colour as additive light can't.
-const glm::vec2 additive_xy[3] = {{0.6336f, 0.3464f}, {0.2911f, 0.5657f}, {0.1282f, 0.0538f}};
+const glm::vec2 additive_xy[3] = {{0.6368f, 0.3442f}, {0.3098f, 0.5865f}, {0.1225f, 0.0393f}};
 
 //The primaries as linear Rec.2020 colours, a column per channel, scaled to sum to paper white.
 glm::mat3 additive_primaries()
@@ -936,22 +944,28 @@ glm::mat3 additive_primaries()
 	return colours;
 }
 
-//RA5 Subtractive at these settings. It reads the negative between Endura Premier and Crystal
-//Archive Type II too, the mean of their Status M to layer matrices (rows still summing to 1).
+//RA5 Subtractive at these settings.
 void build_ra5_sub(const RA5SubSettings& settings, Inverter& out)
 {
-	//read once, the sliders rebuild it on every drag
-	static const glm::mat3 between = 0.5f * (status_m_to_paper(paper_data_dir / "kodak_endura_premier")
-		+ status_m_to_paper(paper_data_dir / "fujifilm_crystal_archive_typeii"));
-	out.m_to_sense = between;
-	out.dye_spectra = crossover_dyes(ra5_crossover, settings.slope, ra5_cuts);
-	fill_neutral(out, [&](float log_e)
+	//(1 + s) I - s J / 3: each row sums to 1
+	glm::vec3 mean(settings.saturation / 3.0f);
+	out.m_to_sense = (1.0f + settings.saturation) * glm::mat3(1.0f) - glm::mat3(mean, mean, mean);
+	out.dye_spectra = crossover_dyes(ra5_crossover, ra5_slope, ra5_cuts);
+	const float grey = -log10f(0.18f);
+	//from paper white up, each solve starting from the last
+	glm::vec3 amount(0.0f);
+	for(int32_t i = 0; i < curve_size; ++i)
 	{
-		glm::vec3 density;
-		for(int32_t k = 0; k < 3; ++k)
-			density[k] = scan_density(settings.dmax * ra5_sub_black[k], scan_gamma, out.negative_gamma, log_e);
-		return density;
-	});
+		float density = scan_density(settings.dmax, scan_gamma, out.negative_gamma, curve_log_e(i));
+		glm::vec3 tint(0.0f);
+		if(settings.cool_shadows)
+		{
+			float t = glm::clamp((density - grey) / (settings.dmax - grey), 0.0f, 1.0f);
+			tint = t * t * cool_black;
+		}
+		amount = solve_grey_dyes(out.dye_spectra, amount, powf(10.0f, -density) * glm::exp(tint));
+		out.curves[i] = amount;
+	}
 }
 
 //RA5 Additive at these settings.
@@ -980,7 +994,11 @@ enum class Source { folder, ra5_sub, ra5_add, ra5_mono };
 //negative, and Lightroom offers every profile on every DNG.
 enum class Rolls { colour, both };
 
-//The papers offered, in UI order, named with their maker as the profiles are. Folders under
+//What a paper is, which the picker groups by: colour paper, cinema print film, a scan (RA5
+//Additive) and B&W, RA5's own with the stocks they stand for.
+enum class Kind { paper, print_film, scan, bw };
+
+//The papers offered, in UI order, grouped by kind, named with their maker as the profiles are. Folders under
 //data/paper_archive say why they aren't here in their info.txt; moving one into data/paper
 //and adding it here brings it back. 2383 and 2393 are cinema print films, viewed under D65
 //like the paper and only offered printed to a lab's aim (lad in their paper.txt): anchored
@@ -988,23 +1006,22 @@ enum class Rolls { colour, both };
 struct Paper
 {
 	const char* name;
+	Kind kind;
 	Source source;
 	const char* folder = nullptr;
 	Rolls rolls = Rolls::colour;
 };
 
 const Paper papers[] = {
-	{"RA5 Subtractive", Source::ra5_sub},
-	{"RA5 Additive", Source::ra5_add},
-	{"Kodak Endura Premier", Source::folder, "kodak_endura_premier"},
-	{"Fujifilm Crystal Archive Type II", Source::folder, "fujifilm_crystal_archive_typeii"},
-	{"Kodak 2383 (LAD)", Source::folder, "kodak_2383"},
-	{"Kodak 2393 (LAD)", Source::folder, "kodak_2393"},
-	{"RA5 Mono", Source::ra5_mono, nullptr, Rolls::both},
-	{"Ilford Multigrade IV RC", Source::folder, "ilford_multigrade_iv_rc", Rolls::both},
-	{"Kodak Polycontrast IV RC", Source::folder, "kodak_polycontrast_iv_rc", Rolls::both},
-	{"Kodak Portra Endura", Source::folder, "kodak_portra_endura"},
-	{"Kodak Portra B&W", Source::folder, "kodak_portra_bw"},
+	{"RA5 Subtractive", Kind::paper, Source::ra5_sub},
+	{"Kodak Endura Premier", Kind::paper, Source::folder, "kodak_endura_premier"},
+	{"Fujifilm Crystal Archive", Kind::paper, Source::folder, "fujifilm_crystal_archive_typeii"},
+	{"Kodak 2383 (LAD)", Kind::print_film, Source::folder, "kodak_2383"},
+	{"Kodak 2393 (LAD)", Kind::print_film, Source::folder, "kodak_2393"},
+	{"RA5 Additive", Kind::scan, Source::ra5_add},
+	{"RA5 Mono", Kind::bw, Source::ra5_mono, nullptr, Rolls::both},
+	{"Ilford Multigrade IV RC", Kind::bw, Source::folder, "ilford_multigrade_iv_rc", Rolls::both},
+	{"Kodak Polycontrast IV RC", Kind::bw, Source::folder, "kodak_polycontrast_iv_rc", Rolls::both},
 };
 const int32_t paper_count = sizeof(papers) / sizeof(papers[0]);
 

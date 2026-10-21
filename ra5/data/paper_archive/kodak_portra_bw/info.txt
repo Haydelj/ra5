@@ -1,0 +1,3 @@
+Kodak professional portra black & white paper g-4006 2005 (chromogenic, RA-4). Digitised from the PDF's vector paths. One panchromatic sensitivity; dye density is the neutral image at midscale, not per layer. Density curves are Status A through r/g/b.
+
+Not offered in RA5: low contrast (1.49 at grey against about 2), the odd one out in the list; raised to 2 (negative_gamma 0.807) it no longer printed as itself. RA5 Mono's Ortho-pan matches its colour response (0.14/0.50/0.36 against its 0.13/0.51/0.35) and the silver papers print colour rolls. Its paper.txt is as it loaded; bringing it back is moving this folder into data/paper and its line in papers[] (Kind::bw, Rolls::colour).
