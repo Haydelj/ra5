@@ -115,13 +115,13 @@ void edit_paper(const Paper& paper, const Inverter& model, RA5Settings& ra5, con
 	{
 		RA5SubSettings& sub = ra5.sub;
 		if(ImGui::Button("Reset##sub")) sub = RA5SubSettings();
-		ImGui::SliderFloat("D-max", &sub.dmax, 1.5f, 3.0f, "%.2f");
-		ImGui::SliderFloat("Y/M Crossover", &sub.crossover.x, 440.0f, 540.0f, "%.0f nm");
-		ImGui::SliderFloat("M/C Crossover", &sub.crossover.y, 550.0f, 650.0f, "%.0f nm");
+		//above 1.5 / ra5_sub_black's least, where that layer's grey would pass its middle
+		ImGui::SliderFloat("D-max", &sub.dmax, 1.7f, 3.0f, "%.2f");
 		//log, a slope matters by its ratio
-		ImGui::SliderFloat("Slope", &sub.slope, 10.0f, 200.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+		ImGui::SliderFloat("Separation", &sub.slope, 10.0f, 200.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
 		sub.dmax = roundf(sub.dmax * 100.0f) * 0.01f;
-		sub.crossover = glm::round(sub.crossover);
+		glm::vec3 layers = sub.dmax * ra5_sub_black;
+		ImGui::Text("Layers C %.2f  M %.2f  Y %.2f", layers.x, layers.y, layers.z);
 		sub.slope = roundf(sub.slope);
 	}
 	if(paper.source == Source::ra5_add)
