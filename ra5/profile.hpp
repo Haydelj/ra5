@@ -118,6 +118,8 @@ std::string profile_name(const Paper& paper, const RA5Settings& ra5, const Inver
 	if(paper.source == Source::ra5_mono && !(ra5.mono == RA5MonoSettings()))
 		snprintf(buffer, sizeof(buffer), "%s (D-max %.2f)", paper.name, ra5.mono.dmax);
 	std::string name = buffer;
+	std::string grade = paper_grade(ra5, paper.folder);
+	if(!grade.empty()) name += " (" + grade + ")";
 	if(paper.source == Source::ra5_sub && ra5.sub.cool_shadows) name += " (cool shadows)";
 	if(model.filter >= 0 && ra5.filter != mono_pan) name += std::string(" (") + mono_filters[ra5.filter].name + ")";
 	return name;

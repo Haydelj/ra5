@@ -390,6 +390,9 @@ struct Inverter
 	//which of mono_filters m_to_sense is, for a one-layer paper that takes one (RA5 Mono, the
 	//silver papers), -1 for one exposed through its own sensitivity, or a colour paper
 	int32_t filter = -1;
+	//a silver paper's grades as its paper.txt lists them, the one loaded and the default
+	std::vector<std::string> grades;
+	int32_t grade = -1, default_grade = -1;
 	//log E from each layer's grey, -curve_reach to curve_reach: dye amount, or density for
 	//additive, the middle sample the layer's share of a neutral mid grey
 	std::array<glm::vec3, curve_size> curves;
@@ -691,6 +694,8 @@ void aim_dmax(Inverter& out, glm::vec3 aim)
 //A paper's options, its folder's paper.txt, one "key value" per line, any absent the default:
 //  curve <file>          a one-layer paper's characteristic curve (silver, or Portra B&W's
 //                        green), printed neutral; without it the folder is a colour stock
+//  grade <file> <name>   one of a variable contrast paper's grades, its curve and its name,
+//                        listed in order, the default the one whose file is curve's
 //  sensitivity <file>    a one-layer paper's log10 sensitivity, which the negative exposes it
 //                        through; without it RA5 Mono's Pan (mono_filters)
 //  grey_scale <folder>   for a stock with dyes and sensitivities but no characteristic curves:
@@ -702,6 +707,7 @@ void aim_dmax(Inverter& out, glm::vec3 aim)
 struct PaperOptions
 {
 	std::string curve, sensitivity, grey_scale;
+	std::vector<std::string> grade_files, grade_names;
 	glm::vec3 dmax_aim = glm::vec3(0.0f);
 	float lad = 0.0f;
 	float negative_gamma = 0.6f;
@@ -718,6 +724,14 @@ PaperOptions load_options(const std::filesystem::path& dir)
 		std::string key;
 		words >> key;
 		if(key == "curve") words >> options.curve;
+		if(key == "grade")
+		{
+			std::string file, name;
+			words >> file >> std::ws;
+			std::getline(words, name);
+			options.grade_files.push_back(file);
+			options.grade_names.push_back(name);
+		}
 		if(key == "sensitivity") words >> options.sensitivity;
 		if(key == "grey_scale") words >> options.grey_scale;
 		if(key == "dmax_aim") words >> options.dmax_aim.x >> options.dmax_aim.y >> options.dmax_aim.z;
@@ -727,9 +741,9 @@ PaperOptions load_options(const std::filesystem::path& dir)
 	return options;
 }
 
-//A paper from its folder under data/paper, as its paper.txt says. false if its data is
-//missing.
-bool load_paper(const std::filesystem::path& folder, Inverter& out)
+//A paper from its folder under data/paper, as its paper.txt says, at the named grade if it
+//has one ("" its default). false if its data is missing.
+bool load_paper(const std::filesystem::path& folder, const std::string& grade, Inverter& out)
 {
 	std::filesystem::path dir = paper_data_dir / folder;
 	PaperOptions options = load_options(dir);
@@ -737,8 +751,18 @@ bool load_paper(const std::filesystem::path& folder, Inverter& out)
 
 	if(!options.curve.empty())
 	{
+		std::string curve = options.curve;
+		out.grades = options.grade_names;
+		for(int32_t i = 0; i < (int32_t)out.grades.size(); ++i)
+		{
+			if(options.grade_files[i] == options.curve) out.default_grade = i;
+			if(out.grades[i] == grade) curve = options.grade_files[i];
+		}
+		out.grade = out.default_grade;
+		for(int32_t i = 0; i < (int32_t)out.grades.size(); ++i)
+			if(options.grade_files[i] == curve) out.grade = i;
 		Trace trace;
-		if(!load_silver_trace(dir / options.curve, trace)) return false;
+		if(!load_silver_trace(dir / curve, trace)) return false;
 		out.dye_spectra = neutral_dyes();
 		if(options.sensitivity.empty()) set_filter(out, mono_pan);
 		else out.m_to_sense = status_m_to_layer(dir / options.sensitivity);
@@ -762,7 +786,7 @@ bool load_paper(const std::filesystem::path& folder, Inverter& out)
 		//share of a neutral grey through this stock's own dyes. The tone is the lender's, the
 		//colour all this one's
 		Inverter lender;
-		if(!load_paper(options.grey_scale, lender)) return false;
+		if(!load_paper(options.grey_scale, "", lender)) return false;
 		fill_neutral(out, [&](float log_e)
 		{
 			glm::vec3 print = render_dyes(lender.dye_spectra, sample_curves(lender.curves, glm::vec3(log_e)));
@@ -874,9 +898,9 @@ struct RA5MonoSettings
 };
 
 //All of RA5's analytic papers' settings, the roll-off of the print films' view (view_print, only
-//those printed to a lab's aim have one) and the film/filter of the one-layer papers that take
-//one (Inverter::filter), held to the hundredths, nm and slopes their profile names carry, so
-//two different never share a name.
+//those printed to a lab's aim have one), the film/filter of the one-layer papers that take
+//one (Inverter::filter) and each silver paper's grade, held to the hundredths, nm and slopes
+//their profile names carry, so two different never share a name.
 const float default_view_rolloff = 0.6f;
 struct RA5Settings
 {
@@ -885,7 +909,16 @@ struct RA5Settings
 	RA5MonoSettings mono;
 	float view_rolloff = default_view_rolloff;
 	int32_t filter = mono_pan;
+	//by paper folder, the grade's name, absent for the paper's default
+	std::map<std::string, std::string> grades;
 };
+
+//A paper's grade in ra5, "" for its default or a paper without grades.
+std::string paper_grade(const RA5Settings& ra5, const char* folder)
+{
+	auto found = folder ? ra5.grades.find(folder) : ra5.grades.end();
+	return found == ra5.grades.end() ? std::string() : found->second;
+}
 
 bool operator==(const RA5SubSettings& a, const RA5SubSettings& b)
 {
@@ -1044,7 +1077,7 @@ bool build_paper(const Paper& paper, const RA5Settings& ra5, Inverter& out)
 	out = Inverter();
 	switch(paper.source)
 	{
-		case Source::folder: if(!load_paper(paper.folder, out)) return false; break;
+		case Source::folder: if(!load_paper(paper.folder, paper_grade(ra5, paper.folder), out)) return false; break;
 		case Source::ra5_sub: build_ra5_sub(ra5.sub, out); break;
 		case Source::ra5_add: build_ra5_add(ra5.add, out); break;
 		case Source::ra5_mono: build_ra5_mono(ra5.mono, out); break;
@@ -1062,7 +1095,7 @@ bool settings_changed(const Paper& paper, const RA5Settings& a, const RA5Setting
 		case Source::ra5_sub: return !(a.sub == b.sub);
 		case Source::ra5_add: return !(a.add == b.add);
 		case Source::ra5_mono: return !(a.mono == b.mono);
-		default: return false;
+		default: return paper_grade(a, paper.folder) != paper_grade(b, paper.folder);
 	}
 }
 

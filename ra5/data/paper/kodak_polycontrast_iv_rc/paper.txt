@@ -1,2 +1,6 @@
 curve density_curve_white.csv
+grade density_curve_1.csv Grade 1
+grade density_curve_white.csv White light
+grade density_curve_3.csv Grade 3
+grade density_curve_5plus.csv Grade 5+
 negative_gamma 0.9

@@ -145,6 +145,20 @@ void edit_paper(const Paper& paper, const Inverter& model, RA5Settings& ra5, con
 		ImGui::SliderFloat("D-max", &mono.dmax, 1.5f, 3.0f, "%.2f");
 		mono.dmax = roundf(mono.dmax * 100.0f) / 100.0f;
 	}
+	if(model.grade >= 0)
+	{
+		if(ImGui::BeginCombo("Grade", model.grades[model.grade].c_str()))
+		{
+			for(int32_t i = 0; i < (int32_t)model.grades.size(); ++i)
+				if(ImGui::Selectable(model.grades[i].c_str(), i == model.grade))
+				{
+					//the default isn't stored, so its name stays the paper's
+					if(i == model.default_grade) ra5.grades.erase(paper.folder);
+					else ra5.grades[paper.folder] = model.grades[i];
+				}
+			ImGui::EndCombo();
+		}
+	}
 	if(model.filter >= 0)
 	{
 		if(ImGui::BeginCombo("Film/Filter", mono_filters[ra5.filter].name))

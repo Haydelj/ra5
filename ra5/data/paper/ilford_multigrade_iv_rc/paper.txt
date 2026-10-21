@@ -1,2 +1,9 @@
 curve density_curve_2_smooth.csv
+grade density_curve_00_smooth.csv Grade 00
+grade density_curve_0_smooth.csv Grade 0
+grade density_curve_1_smooth.csv Grade 1
+grade density_curve_2_smooth.csv Grade 2
+grade density_curve_3_smooth.csv Grade 3
+grade density_curve_4_smooth.csv Grade 4
+grade density_curve_5_smooth.csv Grade 5
 negative_gamma 0.9
